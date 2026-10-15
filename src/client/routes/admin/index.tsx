@@ -17,6 +17,7 @@ import { ActionQueue, needsAction } from '@/components/admin/ActionQueue';
 import { AdminSkeleton } from '@/components/admin/AdminSkeleton';
 import { BoardDrawer } from '@/components/admin/BoardDrawer';
 import { BoardRow } from '@/components/admin/BoardRow';
+import { DeadlineReminders } from '@/components/admin/DeadlineReminders';
 import { SummaryCards, type AdminFilter } from '@/components/admin/SummaryCards';
 import { EmptyState, ErrorState } from '@/components/ui/states';
 import { useBoards } from '@/lib/hooks';
@@ -60,7 +61,7 @@ export default function AdminPage() {
       .sort(
         (a, b) =>
           STAGE_ORDER[a.status] - STAGE_ORDER[b.status] ||
-          a.programme.localeCompare(b.programme),
+          a.department.localeCompare(b.department),
       );
   }, [boards, filter, query]);
 
@@ -90,6 +91,7 @@ export default function AdminPage() {
 
           <div className="mt-6">
             <ActionQueue boards={queue} />
+            <DeadlineReminders />
           </div>
 
           <div className="mt-7 flex flex-wrap items-center justify-between gap-3">

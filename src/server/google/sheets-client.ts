@@ -117,17 +117,21 @@ export async function appendRows(
   if (!res.ok) await failure(res, `Appending to ${range}`);
 }
 
-/** Overwrites a range. The caller supplies an A1 range sized to the rows. */
+/**
+ * Overwrites a range. The caller supplies an A1 range sized to the rows.
+ * `USER_ENTERED` makes Sheets read values as if typed — dates stay dates.
+ */
 export async function updateRange(
   spreadsheetId: string,
   accessToken: string,
   range: string,
   rows: SheetRows,
+  valueInputOption: 'RAW' | 'USER_ENTERED' = 'RAW',
 ): Promise<void> {
   const url = new URL(
     `${SHEETS_API}/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(range)}`,
   );
-  url.searchParams.set('valueInputOption', 'RAW');
+  url.searchParams.set('valueInputOption', valueInputOption);
 
   const res = await fetch(url, {
     method: 'PUT',

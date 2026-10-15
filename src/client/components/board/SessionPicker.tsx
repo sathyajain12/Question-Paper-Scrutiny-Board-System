@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { BoardDate } from '@shared/types';
-import { SESSION_TIMES } from '@shared/schemas/board';
+import { NUMBER_OF_DAYS, SESSION_TIMES } from '@shared/schemas/board';
 import { formatDateLong } from '@/lib/format';
 import { Button } from '../ui/Button';
 
@@ -16,12 +16,13 @@ export function SessionPicker({
 }: {
   availableDates: BoardDate[];
   submitting: boolean;
-  onConfirm: (dates: string[], time: string) => void;
+  onConfirm: (dates: string[], time: string, numberOfDays: number) => void;
 }) {
   const [dates, setDates] = useState<string[]>([]);
   const [time, setTime] = useState<string>('');
+  const [days, setDays] = useState<number | null>(null);
 
-  const valid = dates.length > 0 && time !== '';
+  const valid = dates.length > 0 && time !== '' && days !== null;
 
   return (
     <div className="mt-4 space-y-5">
@@ -87,12 +88,39 @@ export function SessionPicker({
         </div>
       </fieldset>
 
+      <fieldset>
+        <legend className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
+          Number of days
+        </legend>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {NUMBER_OF_DAYS.map((n) => (
+            <label
+              key={n}
+              className={`flex cursor-pointer items-center gap-2 rounded-full px-4 py-2 text-sm ring-1 transition ${
+                days === n
+                  ? 'bg-brand-600 font-semibold text-white ring-brand-600'
+                  : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'
+              }`}
+            >
+              <input
+                type="radio"
+                name="session-days"
+                className="sr-only"
+                checked={days === n}
+                onChange={() => setDays(n)}
+              />
+              {n} {n === 1 ? 'day' : 'days'}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+
       <Button
-        onClick={() => onConfirm(dates, time)}
+        onClick={() => days !== null && onConfirm(dates, time, days)}
         disabled={!valid}
         loading={submitting}
       >
-        Confirm date &amp; time
+        Confirm date, time &amp; duration
       </Button>
     </div>
   );

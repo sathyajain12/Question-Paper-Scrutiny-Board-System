@@ -7,6 +7,7 @@
  * shared and the department is still checked against the session server-side.
  */
 import { z } from 'zod';
+import { CAMPUSES } from '../constants/campus';
 
 export const FACULTY_OVERRIDE_ACTIONS = ['exclude', 'add'] as const;
 
@@ -60,6 +61,25 @@ export const campusLookupSchema = z
     email: z.string().trim().toLowerCase().max(160).optional(),
   })
   .refine((q) => Boolean(q.name || q.email), 'Provide a name or an email.');
+
+/**
+ * Campus assignments — one row from the dropdown, or many from an uploaded
+ * file. Blank clears. Only the institute's campuses are accepted, so a typo
+ * in a spreadsheet can't create a fifth one.
+ */
+export const setCampusesSchema = z.object({
+  rows: z
+    .array(
+      z.object({
+        email: facultyEmail,
+        campus: z.union([z.enum(CAMPUSES), z.literal('')]),
+      }),
+    )
+    .min(1)
+    .max(2000),
+});
+
+export type SetCampusesInput = z.infer<typeof setCampusesSchema>;
 
 export type FacultyIdentityInput = z.infer<typeof facultyIdentitySchema>;
 export type SaveFacultyOverrideInput = z.infer<typeof saveFacultyOverrideSchema>;

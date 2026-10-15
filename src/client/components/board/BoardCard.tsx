@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import { CalendarCheck, ChevronDown, Users } from 'lucide-react';
-import type { BoardSummary } from '@shared/types';
+import type { BoardSummary, Course } from '@shared/types';
+import { courseCodeLabel } from '@shared/domain/course';
 import { formatDateLong } from '@/lib/format';
 import {
   useBoard,
   useConfirmSchedule,
+  useSession,
   useSubmitConstitution,
 } from '@/lib/hooks';
 import { StatusBadge } from '../ui/StatusBadge';
@@ -32,21 +34,18 @@ export function BoardCard({
   const { data, isPending, error } = useBoard(summary.boardId);
   const submit = useSubmitConstitution(summary.boardId);
   const schedule = useConfirmSchedule(summary.boardId);
+  const { data: me } = useSession();
 
   return (
     <section className="rounded-xl bg-white p-5 shadow-sm ring-1 ring-slate-200">
       <header className="flex flex-wrap items-center gap-3">
+        {/* The board is named by its QPSB name (e.g. DPG-QPSB-ELL), as the
+            old portal did — a board can span several programmes, so the
+            programme name alone is neither short nor unique. */}
         <h3 className="text-base font-bold text-brand-600">
-          {summary.programme}
+          {summary.department}
         </h3>
         <StatusBadge status={summary.status} />
-        {/* An admin sees every department at once, so the programme name
-            alone is not enough to place the card. */}
-        {readOnly && (
-          <span className="text-xs font-medium text-slate-500">
-            {summary.department}
-          </span>
-        )}
         {data && <CourseDisclosure board={data.board} />}
       </header>
 
@@ -84,7 +83,9 @@ export function BoardCard({
             ) : (
               <FacultyPicker
                 faculty={data.faculty}
-                chairpersonName={data.board.chairperson?.name ?? '—'}
+                // The HoD chairs the board they constitute, so before the
+                // first submission it is simply whoever is signed in.
+                chairpersonName={data.board.chairperson?.name ?? me?.name ?? '—'}
                 initialSelection={data.board.members.map((m) => m.email)}
                 submitting={submit.isPending}
                 onSubmit={(facultyEmails) =>
@@ -135,10 +136,11 @@ export function BoardCard({
                     <SessionPicker
                       availableDates={data.board.availableDates}
                       submitting={schedule.isPending}
-                      onConfirm={(dates, time) =>
+                      onConfirm={(dates, time, numberOfDays) =>
                         schedule.mutate({
                           dates,
                           time,
+                          numberOfDays,
                           version: data.board.version,
                         })
                       }
@@ -165,6 +167,8 @@ export function BoardCard({
                   .map((d) => formatDateLong(d.date))
                   .join(' · ')}
                 {data.board.sessionTime && ` at ${data.board.sessionTime}`}
+                {data.board.numberOfDays &&
+                  ` · ${data.board.numberOfDays} ${data.board.numberOfDays === 1 ? 'day' : 'days'}`}
               </p>
             </div>
           )}
@@ -194,7 +198,7 @@ function MemberList({ names }: { names: string[] }) {
 function CourseDisclosure({
   board,
 }: {
-  board: { courses: { courseCode: string; courseTitle: string }[] };
+  board: { courses: Course[] };
 }) {
   const [open, setOpen] = useState(false);
 
@@ -216,8 +220,8 @@ function CourseDisclosure({
         <ul className="mt-2 max-w-md space-y-1 rounded-md bg-slate-50 p-3">
           {board.courses.map((course) => (
             <li key={course.courseCode} className="flex gap-2 text-xs">
-              <span className="font-mono font-semibold text-brand-700">
-                {course.courseCode}
+              <span className="shrink-0 font-mono font-semibold text-brand-700">
+                {courseCodeLabel(course)}
               </span>
               <span className="text-slate-600">{course.courseTitle}</span>
             </li>

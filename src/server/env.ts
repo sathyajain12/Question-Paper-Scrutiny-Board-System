@@ -1,4 +1,7 @@
 import type { SessionUser } from '@shared/types';
+import type { AccessList } from './durable-objects/access-list';
+import type { BoardStore } from './durable-objects/board-store';
+import type { FinalCopyJob } from './durable-objects/final-copy-job';
 
 /** Bindings declared in wrangler.jsonc, plus per-request context. */
 export interface Env {
@@ -8,8 +11,53 @@ export interface Env {
     BOARD_LOCK: DurableObjectNamespace;
     /** Singleton support desk — live HoD ↔ admin chat and presence. */
     SUPPORT_CHAT: DurableObjectNamespace;
+    /** Singleton sign-in list, managed from the Users & Access page. */
+    ACCESS_LIST: DurableObjectNamespace<AccessList>;
+    /** Board progress, overrides, campuses and audit — the workbook stays read-only. */
+    BOARD_STORE: DurableObjectNamespace<BoardStore>;
+    /** One per board: its final-submission copy, run in batches. */
+    FINAL_COPY_JOB: DurableObjectNamespace<FinalCopyJob>;
 
     // vars
+    /**
+     * Configured administrators — comma-separated. Always admins, and not
+     * editable from the portal, so the office can never be locked out.
+     */
+    ADMIN_EMAILS: string;
+    /**
+     * "true" turns on the daily deadline reminder emails. Anything else keeps
+     * them off — the daily job then only logs what it would have sent.
+     */
+    REMINDERS_ENABLED: string;
+    /**
+     * "true" turns on the automatic folder access: all access removed once a
+     * scheduled board's files are overdue (server/folder-access/schedule.ts).
+     * Anything else: off.
+     */
+    FOLDER_ACCESS_SCHEDULE: string;
+    /**
+     * "true" emails the HoD and members when their folder access is removed
+     * for being overdue (notifyAccessRevoked). Anything else: only logged.
+     */
+    REVOKE_EMAIL_ENABLED: string;
+    /**
+     * The office's Drive folder that each board's "5) Final Submission" folder is
+     * copied into when the HoD submits (folder ID or URL). Empty: no copy.
+     */
+    FINAL_COPY_FOLDER_ID: string;
+    /**
+     * Secret (`wrangler secret put APPROVE_PASSWORD`): the password an admin
+     * must enter to approve a constitution. Unset: approving is refused.
+     */
+    APPROVE_PASSWORD?: string;
+    /**
+     * The Drive folder of blueprint spreadsheets (one per course, named from
+     * its course code) that the File Checker's Blueprint column reads.
+     * Folder ID or URL; empty: the column is not shown.
+     */
+    BLUEPRINT_FOLDER_ID: string;
+    /** The Gmail account notifications are sent from, once connected in the portal. */
+    MAIL_SENDER: string;
     /**
      * Where board data comes from: `"sheets"` (live workbook) or
      * `"fixtures"` (in-memory sample data).

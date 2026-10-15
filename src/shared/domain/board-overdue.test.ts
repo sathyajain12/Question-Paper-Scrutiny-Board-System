@@ -1,134 +1,128 @@
 /**
- * The overdue rule drives a red, pulsing row in the admin portal, so a false
- * positive is an accusation against a HoD who did nothing wrong. These tests
- * pin the boundary precisely rather than "about two days".
+ * The overdue rule drives a red row in the admin portal and a reminder email
+ * to the HoD, so a false positive is an accusation against a HoD who did
+ * nothing wrong. These tests pin the boundary to the exact minute, in IST.
  */
 import { describe, expect, it } from 'vitest';
 import type { BoardStatus, BoardSummary } from '../types';
 import {
+  allowedDays,
   daysSinceSession,
+  filesDueAt,
+  filesDueDate,
+  filesDueToday,
   filesOverdue,
   lastSessionDate,
+  minutesOfDay,
   overdueLabel,
+  sessionStartDate,
+  todayInIndia,
 } from './board-overdue';
 
 function board(overrides: Partial<BoardSummary> = {}): BoardSummary {
   return {
-    boardId: 'bsc-mathematics-2026',
-    degree: 'Bachelor of Science',
-    degreeShort: 'B.Sc.',
-    department: 'Mathematics',
-    programme: 'B.Sc. Mathematics (Hons.)',
+    boardId: 'dpg-qpsb-econ',
+    degree: 'Postgraduate',
+    degreeShort: 'PG',
+    department: 'DPG-QPSB-ECON',
+    programme: 'M.A. Economics',
     status: 'Locked' as BoardStatus,
-    courseCount: 4,
-    submittedBy: 'math1@sssihl.edu.in',
-    submittedAt: '2026-07-28T08:30:00Z',
+    courseCount: 6,
+    submittedBy: 'hod@sssihl.edu.in',
+    submittedAt: '2026-09-20T08:30:00Z',
     members: [],
     availableDates: [
-      { date: '2026-09-02', isSelected: true },
-      { date: '2026-09-03', isSelected: true },
-      { date: '2026-09-05', isSelected: false },
+      { date: '2026-09-29', isSelected: true },
+      { date: '2026-09-30', isSelected: true },
     ],
-    sessionTime: '9:30 AM',
+    sessionTime: '12:30 PM',
     changesRequested: false,
     filesCompleteAt: null,
     closed: false,
+    numberOfDays: 2,
     version: 7,
     ...overrides,
   };
 }
 
-const at = (iso: string) => new Date(iso);
+/** An IST wall-clock time as an instant: "2026-10-01 12:30" → Date. */
+const ist = (s: string) => new Date(`${s.replace(' ', 'T')}:00+05:30`);
 
-describe('lastSessionDate', () => {
-  it('takes the last selected date, not the first', () => {
-    // A two-day board is still sitting on day one.
-    expect(lastSessionDate(board())).toBe('2026-09-03');
+describe('minutesOfDay', () => {
+  it('reads the portal’s time slots', () => {
+    expect(minutesOfDay('9:00 AM')).toBe(540);
+    expect(minutesOfDay('12:30 PM')).toBe(750);
+    expect(minutesOfDay('4:30 PM')).toBe(990);
+    expect(minutesOfDay('12:00 AM')).toBe(0);
+    expect(minutesOfDay(null)).toBe(0);
+  });
+});
+
+describe('filesDueAt', () => {
+  it('is the session start plus the allowed days, at the session time', () => {
+    // 29 Sep 12:30 PM + 2 days → 1 Oct 12:30 PM.
+    expect(filesDueAt(board())!.toISOString()).toBe(ist('2026-10-01 12:30').toISOString());
+    expect(filesDueDate(board())).toBe('2026-10-01');
+    expect(filesDueAt(board({ numberOfDays: 1 }))!.toISOString()).toBe(ist('2026-09-30 12:30').toISOString());
   });
 
-  it('ignores dates that were offered but not chosen', () => {
-    expect(lastSessionDate(board())).not.toBe('2026-09-05');
+  it('crosses a month end', () => {
+    const b = board({ availableDates: [{ date: '2026-09-30', isSelected: true }], numberOfDays: 3, sessionTime: '4:30 PM' });
+    expect(filesDueAt(b)!.toISOString()).toBe(ist('2026-10-03 16:30').toISOString());
+  });
+
+  it('falls back to the number of dates picked on older boards', () => {
+    expect(allowedDays(board({ numberOfDays: null }))).toBe(2);
   });
 
   it('is null when nothing is confirmed', () => {
-    expect(
-      lastSessionDate(board({ availableDates: [{ date: '2026-09-02', isSelected: false }] })),
-    ).toBeNull();
+    expect(filesDueAt(board({ availableDates: [] }))).toBeNull();
+    expect(sessionStartDate(board({ availableDates: [] }))).toBeNull();
+    expect(lastSessionDate(board({ availableDates: [] }))).toBeNull();
   });
 });
 
-describe('daysSinceSession', () => {
-  it('is zero on the last session day', () => {
-    expect(daysSinceSession(board(), at('2026-09-03T18:00:00Z'))).toBe(0);
+describe('filesOverdue — turns at the session time, not at midnight', () => {
+  it('is not overdue at midnight on the due day', () => {
+    expect(filesOverdue(board(), ist('2026-10-01 00:00'))).toBe(false);
+    expect(filesOverdue(board(), ist('2026-10-01 12:29'))).toBe(false);
   });
 
-  it('counts whole days after it', () => {
-    expect(daysSinceSession(board(), at('2026-09-06T01:00:00Z'))).toBe(3);
+  it('is overdue from the session time on the due day', () => {
+    expect(filesOverdue(board(), ist('2026-10-01 12:30'))).toBe(true);
+    expect(overdueLabel(board(), ist('2026-10-01 12:30'))).toBe('1 day overdue');
+    expect(overdueLabel(board(), ist('2026-10-02 12:29'))).toBe('1 day overdue');
+    expect(overdueLabel(board(), ist('2026-10-02 12:30'))).toBe('2 days overdue');
   });
 
-  it('is negative before the session — a board scheduled ahead', () => {
-    expect(daysSinceSession(board(), at('2026-09-01T12:00:00Z'))).toBe(-2);
-  });
-});
-
-describe('filesOverdue', () => {
-  it('is not overdue on the session day', () => {
-    expect(filesOverdue(board(), at('2026-09-03T23:59:00Z'))).toBe(false);
-  });
-
-  it('is not overdue on day two — the HoD still has the window', () => {
-    expect(filesOverdue(board(), at('2026-09-05T23:59:00Z'))).toBe(false);
-  });
-
-  it('becomes overdue on day three', () => {
-    expect(filesOverdue(board(), at('2026-09-06T00:01:00Z'))).toBe(true);
+  it('is "due today" in the morning of the due day, before the time', () => {
+    expect(filesDueToday(board(), ist('2026-10-01 09:00'))).toBe(true);
+    expect(filesDueToday(board(), ist('2026-10-01 13:00'))).toBe(false);
+    expect(filesDueToday(board(), ist('2026-09-30 09:00'))).toBe(false);
   });
 
   it('stops once the HoD confirms the files', () => {
-    expect(
-      filesOverdue(
-        board({ filesCompleteAt: '2026-09-04T10:00:00Z' }),
-        at('2026-09-20T00:00:00Z'),
-      ),
-    ).toBe(false);
+    const done = board({ filesCompleteAt: '2026-09-30T11:00:00Z' });
+    expect(filesOverdue(done, ist('2026-10-05 09:00'))).toBe(false);
   });
 
-  it('never flags a closed board', () => {
-    expect(
-      filesOverdue(board({ closed: true }), at('2026-09-20T00:00:00Z')),
-    ).toBe(false);
-  });
-
-  it('never flags a board that has not reached Locked', () => {
-    for (const status of ['NotSubmitted', 'Submitted', 'Approved', 'Rejected'] as const) {
-      expect(filesOverdue(board({ status }), at('2026-09-20T00:00:00Z'))).toBe(false);
-    }
-  });
-
-  it('never flags a board with no confirmed session', () => {
-    expect(
-      filesOverdue(
-        board({ availableDates: [{ date: '2026-09-02', isSelected: false }] }),
-        at('2026-09-20T00:00:00Z'),
-      ),
-    ).toBe(false);
+  it('never flags a closed board, or one not yet scheduled', () => {
+    expect(filesOverdue(board({ closed: true }), ist('2026-10-05 09:00'))).toBe(false);
+    expect(filesOverdue(board({ status: 'Approved' }), ist('2026-10-05 09:00'))).toBe(false);
   });
 
   it('keeps counting while corrections are outstanding', () => {
-    // Changes requested means the HoD still owes the office something.
-    expect(
-      filesOverdue(board({ changesRequested: true }), at('2026-09-06T00:01:00Z')),
-    ).toBe(true);
+    expect(filesOverdue(board({ changesRequested: true }), ist('2026-10-02 09:00'))).toBe(true);
+  });
+
+  it('counts from midnight when there is no session time', () => {
+    expect(filesOverdue(board({ sessionTime: null }), ist('2026-10-01 00:00'))).toBe(true);
   });
 });
 
-describe('overdueLabel', () => {
-  it('counts from the end of the grace period, not the session', () => {
-    expect(overdueLabel(board(), at('2026-09-06T00:01:00Z'))).toBe('1 day overdue');
-    expect(overdueLabel(board(), at('2026-09-08T00:01:00Z'))).toBe('3 days overdue');
-  });
-
-  it('is null when the board is not overdue', () => {
-    expect(overdueLabel(board(), at('2026-09-04T00:00:00Z'))).toBeNull();
+describe('daysSinceSession / todayInIndia', () => {
+  it('uses India’s date', () => {
+    expect(todayInIndia(new Date('2026-09-29T20:00:00Z'))).toBe('2026-09-30');
+    expect(daysSinceSession(board(), ist('2026-10-01 09:00'))).toBe(1);
   });
 });

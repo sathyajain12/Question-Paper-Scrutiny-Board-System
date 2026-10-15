@@ -14,15 +14,12 @@ import { safeFilename } from '../lib/zip';
 const downloads = new Hono<Env>();
 
 /**
- * Admin-only, and only once the board is closed.
+ * Admin-only, for any scheduled board — open or closed.
  *
- * Both halves matter. Closing a board revokes everyone's Drive access and
- * asks the members to destroy their local copies — so handing a HoD a
- * download afterwards would undo the very thing closing is for. The office
- * still needs the papers for its records, which is what this serves.
- *
- * Before closing there is nothing to archive that the board members cannot
- * already open in Drive.
+ * Admin-only matters: closing a board (or the overdue rule) takes away
+ * everyone's Drive access, so handing a HoD a download would undo it. The
+ * office needs the papers at any point — to review them before the board is
+ * closed, and for its records after.
  */
 downloads.get('/qpsb', requireRole('admin'), requireBoardAccess, async (c) => {
   const boardId = c.req.query('boardId')!;
@@ -31,14 +28,8 @@ downloads.get('/qpsb', requireRole('admin'), requireBoardAccess, async (c) => {
   const board = await repo.getBoard(boardId);
   if (!board) return c.json({ error: 'Board not found' }, 404);
 
-  if (!board.closed) {
-    return c.json(
-      {
-        error:
-          'The archive is available once the board is closed. Close it first, which also revokes Drive access.',
-      },
-      409,
-    );
+  if (board.status !== 'Locked') {
+    return c.json({ error: 'The folder can be downloaded once the board is scheduled.' }, 409);
   }
 
   const drive = await getDriveRepo(c.env);
@@ -50,10 +41,10 @@ downloads.get('/qpsb', requireRole('admin'), requireBoardAccess, async (c) => {
     action: 'download_archive',
     boardId,
     beforeJson: '{}',
-    afterJson: JSON.stringify({ programme: board.programme }),
+    afterJson: JSON.stringify({ board: board.department }),
   });
 
-  const filename = safeFilename(`${board.programme} QPSB`);
+  const filename = safeFilename(board.department);
 
   return new Response(archive, {
     headers: {

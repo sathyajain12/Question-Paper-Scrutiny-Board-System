@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <title>Blueprints of ESE</title>
+  <style>
+    :root { --accent:#1a5fb4; --line:#d9dde3; --head:#0b2a5b; --bg:#f6f7f9; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: Arial, Helvetica, sans-serif; background:var(--bg); color:#222; }
+    header { background:#fff; border-bottom:1px solid var(--line); padding:10px 16px; text-align:center; }
+    #logo { max-width:100%; max-height:120px; }
+    main { padding:16px; }
+    .bar { display:flex; align-items:center; gap:10px; margin-bottom:14px; flex-wrap:wrap; }
+    .bar label { font-weight:bold; }
+    select { padding:8px 10px; font-size:15px; min-width:260px; border:1px solid var(--line); border-radius:6px; background:#fff; }
+    #status { color:#666; font-size:14px; }
+    #status.err { color:#b00020; }
+    .wrap { overflow:auto; max-height:calc(100vh - 230px); background:#fff; border:1px solid var(--line); border-radius:6px; }
+    table { border-collapse:collapse; width:100%; font-size:14px; }
+    th, td { border:1px solid var(--line); padding:8px 10px; text-align:left; vertical-align:top; }
+    th { background:var(--head); color:#fff; position:sticky; top:0; z-index:1; white-space:nowrap; }
+    td.act { min-width:150px; }
+    .val { margin-top:6px; font-weight:bold; white-space:pre-line; color:#0b6b2e; }
+    .val.no { color:#b00020; }
+    button { padding:5px 14px; margin-right:4px; border:1px solid var(--accent); background:#fff; color:var(--accent); border-radius:5px; cursor:pointer; font-size:13px; }
+    button:hover:not(:disabled) { background:var(--accent); color:#fff; }
+    button:disabled { opacity:.5; cursor:wait; }
+    a { color:var(--accent); word-break:break-all; }
+    .empty { padding:20px; color:#666; }
+  </style>
+</head>
+<body>
+  <header><img id="logo" alt=""></header>
+
+  <main>
+    <div class="bar">
+      <label for="qpsb">QPSB</label>
+      <select id="qpsb"><option value="">Loading…</option></select>
+      <span id="status"></span>
+    </div>
+    <div class="wrap" id="wrap" style="display:none">
+      <table>
+        <thead>
+          <tr id="thead"></tr>
+        </thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+  </main>
+
+  <script>
+    google.script.run.withSuccessHandler(function(base64){
+      document.getElementById("logo").src = "data:image/png;base64," + base64;
+    }).getHeaderBase64();
+  </script>
+
+  <script>
+    var COLS = ['Programme Short Name','Course Code (CC)','Course Title','Course Type','Semester',
+                'Examiner Name','ESE Max','ESE Marks Url'];
+    var sel = document.getElementById('qpsb');
+    var statusEl = document.getElementById('status');
+
+    function setStatus(msg, isErr) { statusEl.textContent = msg || ''; statusEl.className = isErr ? 'err' : ''; }
+
+    // Load dropdown
+    google.script.run
+      .withSuccessHandler(function(list){
+        sel.innerHTML = '<option value="">— Select QPSB —</option>';
+        list.forEach(function(q){
+          var o = document.createElement('option'); o.value = q; o.textContent = q; sel.appendChild(o);
+        });
+        setStatus('');
+      })
+      .withFailureHandler(function(e){ setStatus(e.message, true); })
+      .getQpsbList();
+
+    sel.addEventListener('change', function(){
+      var q = sel.value;
+      document.getElementById('wrap').style.display = 'none';
+      if (!q) { setStatus(''); return; }
+      setStatus('Loading…');
+      google.script.run
+        .withSuccessHandler(function(rows){ render(rows); setStatus(rows.length + ' row(s)'); })
+        .withFailureHandler(function(e){ setStatus(e.message, true); })
+        .getBlueprints(q);
+    });
+
+    function render(rows) {
+      var head = document.getElementById('thead');
+      head.innerHTML = '';
+      COLS.concat(['Blueprint Edited','Blueprint Certified']).forEach(function(c){
+        var th = document.createElement('th'); th.textContent = c; head.appendChild(th);
+      });
+      var body = document.getElementById('tbody');
+      body.innerHTML = '';
+      if (!rows.length) {
+        body.innerHTML = '<tr><td class="empty" colspan="10">No rows for this QPSB.</td></tr>';
+      }
+      rows.forEach(function(row){
+        var tr = document.createElement('tr');
+        COLS.forEach(function(c){
+          var td = document.createElement('td');
+          if (c === 'ESE Marks Url') {
+            (row.links || []).forEach(function(p, i){
+              if (i) td.appendChild(document.createTextNode(' '));
+              if (p.url && /^https?:\/\//i.test(p.url)) {
+                var a = document.createElement('a'); a.href = p.url; a.target = '_blank'; a.rel = 'noopener'; a.textContent = p.text;
+                td.appendChild(a);
+              } else { td.appendChild(document.createTextNode(p.text)); }
+            });
+          } else { td.textContent = row.cells[c] || ''; }
+          tr.appendChild(td);
+        });
+        tr.appendChild(actionCell(row, 'edited', ['Yes','No'], row.edited));
+        tr.appendChild(actionCell(row, 'certified', ['Yes'], row.certified));
+        body.appendChild(tr);
+      });
+      document.getElementById('wrap').style.display = '';
+    }
+
+    function showVal(el, arr) {
+      el.textContent = arr.join('\n');
+      el.className = 'val' + (arr.length && arr.every(function(x){ return /^No/i.test(x); }) ? ' no' : '');
+    }
+
+    function actionCell(row, field, options, current) {
+      var td = document.createElement('td'); td.className = 'act';
+      var val = document.createElement('div'); showVal(val, current || []);
+      var btns = [];
+      options.forEach(function(opt){
+        var b = document.createElement('button'); b.textContent = opt;
+        b.addEventListener('click', function(){
+          btns.forEach(function(x){ x.disabled = true; });
+          google.script.run
+            .withSuccessHandler(function(saved){ showVal(val, saved); btns.forEach(function(x){ x.disabled = false; }); })
+            .withFailureHandler(function(e){ setStatus(e.message, true); btns.forEach(function(x){ x.disabled = false; }); })
+            .saveBlueprint(row.rowNumbers, field, opt);
+        });
+        btns.push(b); td.appendChild(b);
+      });
+      td.appendChild(val);   // saved value sits below the buttons
+      return td;
+    }
+  </script>
+</body>
+</html>

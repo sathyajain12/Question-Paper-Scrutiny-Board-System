@@ -14,6 +14,11 @@ import FileCheckerPage from './routes/file-checker';
 import AdminPage from './routes/admin';
 import FacultyOverridesPage from './routes/faculty';
 import SupportDeskPage from './routes/support';
+import AccessPage from './routes/access';
+import OverduePage from './routes/overdue';
+import DesharedPage from './routes/deshared';
+import SchedulePage from './routes/schedule';
+import BlueprintsPage from './routes/blueprints';
 
 export default function App() {
   return (
@@ -58,6 +63,54 @@ export default function App() {
           element={
             <RequireRole roles={['admin']}>
               <SupportDeskPage />
+            </RequireRole>
+          }
+        />
+
+        <Route
+          path="blueprints"
+          element={
+            <RequireRole roles={['admin', 'hod']}>
+              <BlueprintsPage />
+            </RequireRole>
+          }
+        />
+
+        <Route
+          path="overdue"
+          element={
+            <RequireRole roles={['admin']}>
+              <OverduePage />
+            </RequireRole>
+          }
+        />
+
+        <Route
+          path="schedule"
+          element={
+            <RequireRole roles={['admin']}>
+              <SchedulePage />
+            </RequireRole>
+          }
+        />
+
+        <Route
+          path="deshared"
+          element={
+            <RequireRole roles={['admin']}>
+              <DesharedPage />
+            </RequireRole>
+          }
+        />
+
+        {/* Campuses is switched off for now — see the NAV note in AppLayout.
+            /campuses falls through to the catch-all and lands on home. */}
+
+        <Route
+          path="access"
+          element={
+            <RequireRole roles={['admin']}>
+              <AccessPage />
             </RequireRole>
           }
         />

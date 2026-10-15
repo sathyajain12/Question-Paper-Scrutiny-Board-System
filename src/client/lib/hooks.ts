@@ -4,10 +4,14 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
+  AccessEntry,
+  AccessLogRow,
   ActiveNomination,
   BoardDetail,
+  BlueprintStatus,
   BoardSummary,
   CheckResult,
+  ClosedBoardRecord,
   DashboardCounts,
   FacultyAuditRow,
   FacultyMember,
@@ -15,7 +19,9 @@ import type {
   SessionUser,
 } from '@shared/types';
 import type { CheckType } from '@shared/constants/folder-spec';
-import type { SaveFacultyOverrideInput } from '@shared/schemas/faculty';
+import type { SaveFacultyOverrideInput, SetCampusesInput } from '@shared/schemas/faculty';
+import type { SaveAccessInput } from '@shared/schemas/access';
+import type { SetBoardDetailsInput } from '@shared/schemas/board';
 import { api } from './api';
 import { queryKeys } from './query-keys';
 
@@ -58,6 +64,14 @@ export function useBoards() {
   return useQuery({
     queryKey: queryKeys.boards,
     queryFn: () => api.get<BoardListResponse>('/boards'),
+  });
+}
+
+/** Admin: closed boards, with their de-share and acknowledgement emails. */
+export function useClosedBoards() {
+  return useQuery({
+    queryKey: queryKeys.closedBoards,
+    queryFn: () => api.get<{ boards: ClosedBoardRecord[] }>('/boards/closed'),
   });
 }
 
@@ -182,6 +196,119 @@ export const useDeleteFacultyOverride = () =>
     ),
   );
 
+// ── Faculty campuses ──────────────────────────────────────────────────
+
+/** One person on the campus page — see server/routes/faculty.ts. */
+export interface FacultyDirectoryEntry {
+  email: string;
+  name: string;
+  departments: string[];
+  campus: string;
+  suggestedCampus: string;
+  updatedBy: string | null;
+  updatedAt: string | null;
+}
+
+export function useFacultyCampuses() {
+  return useQuery({
+    queryKey: queryKeys.faculty.campuses,
+    queryFn: () => api.get<{ people: FacultyDirectoryEntry[] }>('/faculty/campuses'),
+  });
+}
+
+export function useSetCampuses() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (input: SetCampusesInput) =>
+      api.post<{ changed: number; people: FacultyDirectoryEntry[] }>('/faculty/campuses', input),
+    onSuccess: ({ people }) => {
+      queryClient.setQueryData(queryKeys.faculty.campuses, { people });
+      // Campuses show in the HoD's picker and the override tables.
+      void queryClient.invalidateQueries({ queryKey: ['faculty', 'overrides'] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.boards });
+    },
+  });
+}
+
+// ── Gmail sending ─────────────────────────────────────────────────────
+
+export interface MailStatus {
+  sender: string;
+  connected: boolean;
+  account: string | null;
+  connectedBy: string | null;
+  connectedAt: string | null;
+  /** Drive allowed too — needed for the final-submission copy. */
+  drive?: boolean;
+}
+
+export function useMailStatus() {
+  return useQuery({
+    queryKey: ['mail', 'status'],
+    queryFn: () => api.get<MailStatus>('/mail/status'),
+  });
+}
+
+export function useDisconnectMail() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.post<{ connected: false }>('/mail/disconnect'),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['mail', 'status'] }),
+  });
+}
+
+// ── Users & Access ────────────────────────────────────────────────────
+
+/** The whole sign-in list — see server/routes/access.ts. */
+export interface AccessListResponse {
+  users: AccessEntry[];
+  /** Suggestions for the department picker, not an exhaustive list. */
+  departments: string[];
+  /** The institute Google domain; only its addresses can sign in. */
+  domain: string;
+}
+
+export function useAccessList() {
+  return useQuery({
+    queryKey: queryKeys.access.list,
+    queryFn: () => api.get<AccessListResponse>('/access'),
+  });
+}
+
+/** Fetched only once the History panel is opened. */
+export function useAccessHistory(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.access.history,
+    queryFn: () => api.get<{ history: AccessLogRow[] }>('/access/history'),
+    enabled,
+  });
+}
+
+function useAccessMutation<TInput>(
+  mutationFn: (input: TInput) => Promise<AccessListResponse>,
+) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn,
+    onSuccess: (snapshot) => {
+      queryClient.setQueryData(queryKeys.access.list, snapshot);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.access.history });
+    },
+  });
+}
+
+export const useSaveAccess = () =>
+  useAccessMutation((input: SaveAccessInput) =>
+    api.post<AccessListResponse>('/access', input),
+  );
+
+export const useRemoveAccess = () =>
+  useAccessMutation((email: string) =>
+    api.del<AccessListResponse>(`/access?email=${encodeURIComponent(email)}`),
+  );
+
 /**
  * Shared mutation wiring. On success we refresh both the detail and the list;
  * on a 409 the caller surfaces "someone else changed this" and the refetch
@@ -210,7 +337,7 @@ export const useSubmitConstitution = (boardId: string) =>
   );
 
 export const useApproveBoard = (boardId: string) =>
-  useBoardMutation<{ version: number }>(boardId, 'approve');
+  useBoardMutation<{ version: number; password: string }>(boardId, 'approve');
 
 export const useRejectBoard = (boardId: string) =>
   useBoardMutation<{ reason: string; version: number }>(boardId, 'reject');
@@ -219,7 +346,7 @@ export const useOfferDates = (boardId: string) =>
   useBoardMutation<{ dates: string[]; version: number }>(boardId, 'dates');
 
 export const useConfirmSchedule = (boardId: string) =>
-  useBoardMutation<{ dates: string[]; time: string; version: number }>(
+  useBoardMutation<{ dates: string[]; time: string; numberOfDays: number; version: number }>(
     boardId,
     'schedule',
   );
@@ -246,8 +373,31 @@ export const useAcknowledgeChanges = (boardId: string) =>
   useBoardMutation<{ version: number }>(boardId, 'changes-incorporated');
 
 /** Admin: close the board after the QPSB session — revokes Drive access. Irreversible. */
-export const useCloseBoard = (boardId: string) =>
-  useBoardMutation<{ version: number }>(boardId, 'close');
+/** What de-sharing a closed board's Drive folder did — see routes/boards.ts. */
+export type DeshareOutcome =
+  | { ok: true; folderName: string; removed: string[]; failed: { who: string; reason: string }[] }
+  | { ok: false; error: string };
+
+export function useCloseBoard(boardId: string) {
+  return useDeshareMutation<{ version: number }>(boardId, 'close');
+}
+
+/** Retries de-sharing a closed board's folder. */
+export function useDeshareFolder(boardId: string) {
+  return useDeshareMutation<void>(boardId, 'deshare');
+}
+
+function useDeshareMutation<TInput>(boardId: string, path: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: TInput) =>
+      api.post<{ board: BoardDetail; deshare: DeshareOutcome }>(`/boards/${boardId}/${path}`, input ?? {}),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.board(boardId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.boards });
+    },
+  });
+}
 
 /**
  * Admin: send the appointment letter to the chairperson and members.
@@ -261,12 +411,216 @@ export interface AppointmentEmailResult {
   sent: boolean;
   recipients: string[];
   message: string;
+  /** Present on a "Check letter" dry run: nothing was sent. */
+  checked?: boolean;
+  ready?: boolean;
+  /** The letter exactly as it would be sent — shown by "Check letter". */
+  preview?: { to: string; cc: string[]; subject: string; html: string } | null;
 }
 
-export function useSendAppointmentEmail(boardId: string) {
+/**
+ * Admin: "Lock folder" — the board's Drive folder becomes view-only for its
+ * editors; on an overdue board, everyone's access is removed instead.
+ */
+export function useLockFolder(boardId: string) {
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () =>
-      api.post<AppointmentEmailResult>(`/boards/${boardId}/appointment-email`),
+      api.post<{
+        board: BoardDetail;
+        lock?: { folderName: string; changed: string[]; failed: { who: string; reason: string }[] };
+        removal?: { folderName: string; removed: { who: string }[]; failed: { who: string; reason: string }[] };
+      }>(`/boards/${boardId}/lock-folder`),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.board(boardId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.boards });
+    },
+  });
+}
+
+/** Admin: "Revoke access" — everyone but the office loses access to the folder now. No email. */
+export function useRevokeAccess(boardId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      api.post<{
+        board: BoardDetail;
+        removal: { folderName: string; removed: { who: string }[]; failed: { who: string; reason: string }[] };
+      }>(`/boards/${boardId}/revoke-access`),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.board(boardId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.boards });
+    },
+  });
+}
+
+/**
+ * Admin: unlock — restores edit access to exactly those the lock changed, or
+ * shares the folder again with exactly those the overdue rule removed.
+ */
+export function useUnlockFolder(boardId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      api.post<{
+        board: BoardDetail;
+        unlock: { restored: string[]; failed: { who: string; reason: string }[] };
+      }>(`/boards/${boardId}/unlock-folder`),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.board(boardId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.boards });
+    },
+  });
+}
+
+// ── Blueprint Management ──────────────────────────────────────────────
+
+export interface BlueprintRow {
+  rowNumbers: number[];
+  link: { text: string; url: string } | null;
+  cells: Record<string, string>;
+  edited: string;
+  certified: string;
+}
+
+export function useBlueprintQpsbs() {
+  return useQuery({
+    queryKey: ['blueprints', 'qpsbs'],
+    queryFn: () => api.get<{ qpsbs: string[] }>('/blueprints/qpsbs'),
+  });
+}
+
+export function useBlueprints(qpsb: string | null) {
+  return useQuery({
+    queryKey: ['blueprints', 'rows', qpsb ?? ''],
+    queryFn: () =>
+      api.get<{ qpsb: string; rows: BlueprintRow[] }>(`/blueprints?qpsb=${encodeURIComponent(qpsb!)}`),
+    enabled: Boolean(qpsb),
+  });
+}
+
+/** Saves Edited / Certified to the sheet and updates the row in place. */
+export function useSaveBlueprint(qpsb: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { qpsb: string; rowNumber: number; field: 'edited' | 'certified'; value: 'Yes' | 'No' }) =>
+      api.post<{ value: string }>('/blueprints', input),
+    onSuccess: ({ value }, input) => {
+      queryClient.setQueryData<{ qpsb: string; rows: BlueprintRow[] }>(
+        ['blueprints', 'rows', qpsb],
+        (old) =>
+          old && {
+            ...old,
+            rows: old.rows.map((r) =>
+              r.rowNumbers[0] === input.rowNumber ? { ...r, [input.field]: value } : r,
+            ),
+          },
+      );
+    },
+  });
+}
+
+/** Admin: saves a board agreed outside the portal as Scheduled. Sends no email. */
+export function useSetBoardDetails(boardId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: SetBoardDetailsInput) =>
+      api.post<{ board: BoardDetail }>(`/boards/${boardId}/details`, input),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.board(boardId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.boards });
+    },
+  });
+}
+
+/**
+ * The File Checker's Blueprint column: each course's blueprint status, read
+ * from the Blueprint folder as the old portal did. Its own request.
+ */
+export function useBlueprintStatus(boardId: string) {
+  return useQuery({
+    queryKey: ['check', boardId, 'blueprint'],
+    queryFn: () =>
+      api.get<{ configured: boolean; statuses: Record<string, BlueprintStatus> }>(
+        `/checks/blueprint?boardId=${encodeURIComponent(boardId)}`,
+      ),
+  });
+}
+
+/** Admin: make the final-submission copy afresh (replacing an earlier one). */
+export function useCopyFinalSubmission(boardId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.post<{ board: BoardDetail }>(`/boards/${boardId}/final-copy`),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.board(boardId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.boards });
+    },
+  });
+}
+
+/** Admin: reopen the board for the HoD to constitute again. No email. */
+export function useReopenBoard(boardId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { version: number }) =>
+      api.post<{ board: BoardDetail }>(`/boards/${boardId}/reopen`, input),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.board(boardId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.boards });
+    },
+  });
+}
+
+/** Admin: change only the board's members — status, dates and time stay. No email. */
+export function useEditMembers(boardId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { version: number; facultyEmails: string[] }) =>
+      api.post<{ board: BoardDetail }>(`/boards/${boardId}/members`, input),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.board(boardId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.boards });
+    },
+  });
+}
+
+export interface ReminderPreview {
+  enabled: boolean;
+  day: string;
+  items: {
+    boardId: string;
+    department: string;
+    kind: 'due-today' | 'overdue';
+    dueDate: string;
+    daysOverdue: number;
+    hodEmail: string | null;
+    hodName: string | null;
+    outcome: string;
+  }[];
+}
+
+/** Admin: who today's deadline check would remind. Never sends. */
+export function useReminderPreview() {
+  return useQuery({
+    queryKey: ['reminders', 'preview'],
+    queryFn: () => api.get<ReminderPreview>('/boards/reminders/preview'),
+  });
+}
+
+/** Runs every appointment-letter check without sending anything. */
+export function useCheckAppointmentEmail(boardId: string) {
+  return useMutation({
+    mutationFn: () =>
+      api.post<AppointmentEmailResult>(`/boards/${boardId}/appointment-email?check=1`),
+  });
+}
+
+/** Sends the letter — as generated, or the office's edited subject and body. */
+export function useSendAppointmentEmail(boardId: string) {
+  return useMutation({
+    mutationFn: (edited?: { subject: string; html: string }) =>
+      api.post<AppointmentEmailResult>(`/boards/${boardId}/appointment-email`, edited ?? {}),
   });
 }
 

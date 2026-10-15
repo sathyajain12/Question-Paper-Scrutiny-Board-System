@@ -14,6 +14,18 @@
 import type { Env } from '../env';
 import type { BoardRepo } from '../repositories/types';
 import type { BoardDetail, FacultyMember, SessionUser } from '@shared/types';
+import { findAccess } from '../access';
+import { BOARD_STORE_ID } from '../durable-objects/board-store';
+import {
+  daysOverdue,
+  filesDueAt,
+  filesDueDate,
+  filesDueToday,
+  filesOverdue,
+  todayInIndia,
+} from '@shared/domain/board-overdue';
+import { checkGmailReady } from './gmail';
+import { htmlToText, sanitiseLetterHtml } from './letter-edit';
 import { sendEmail, type RenderedEmailRecipients } from './mailer';
 import * as templates from './templates';
 
@@ -86,11 +98,17 @@ function nameFromBoard(board: BoardDetail, email: string): string | null {
  * submission was recorded.
  */
 async function hodContact(
+  env: Env['Bindings'],
   repo: BoardRepo,
   board: BoardDetail,
 ): Promise<{ email: string; name: string } | null> {
   if (board.submittedBy) {
-    const user = await repo.findUserAccess(board.submittedBy);
+    // A blank name on the access list means "use their Google name", which
+    // only exists at sign-in — fall through to the other records then.
+    const entry = await findAccess(env, board.submittedBy).catch(() => null);
+    if (entry?.name) return { email: entry.email, name: entry.name };
+
+    const user = await repo.findUserAccess(board.submittedBy).catch(() => null);
     if (user) return { email: user.email, name: user.name };
 
     const name = nameFromBoard(board, board.submittedBy);
@@ -149,7 +167,7 @@ export function notifyBoardApproved(
   board: BoardDetail,
 ): Promise<void> {
   return notify('board-approved', async () => {
-    const hod = await hodContact(repo, board);
+    const hod = await hodContact(env, repo, board);
     if (!hod) return;
 
     const office = officeAddresses(env);
@@ -165,7 +183,7 @@ export function notifyBoardRejected(
   reason: string,
 ): Promise<void> {
   return notify('board-rejected', async () => {
-    const hod = await hodContact(repo, board);
+    const hod = await hodContact(env, repo, board);
     if (!hod) return;
 
     const office = officeAddresses(env);
@@ -187,7 +205,7 @@ export function notifyDatesOffered(
   dates: string[],
 ): Promise<void> {
   return notify('dates-offered', async () => {
-    const hod = await hodContact(repo, board);
+    const hod = await hodContact(env, repo, board);
     if (!hod) return;
 
     const office = officeAddresses(env);
@@ -218,9 +236,34 @@ export function notifyScheduleConfirmed(
       time,
       portalUrl(env),
       examPeriod(env),
+      filesDueAt(board),
     );
-    await dispatch(env, rendered, office);
+    // The HoD is copied: the email ends with their deadline and what happens if it is missed.
+    await dispatch(env, rendered, { to: office.to, cc: [...office.cc, actor.email] });
   });
+}
+
+
+/** "Dr. K. Ramesh Kumar" → "k ramesh kumar": titles, case and punctuation ignored. */
+export function personKey(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w && !['dr', 'prof', 'mr', 'mrs', 'ms', 'sri', 'smt', 'shri'].includes(w))
+    .join(' ');
+}
+
+/** Members, minus anyone who is the chairperson — matched by address or by name. */
+export function withoutChairperson(
+  members: FacultyMember[],
+  chair: { email: string; name: string }[],
+): FacultyMember[] {
+  const emails = new Set(chair.map((c) => c.email.trim().toLowerCase()).filter(Boolean));
+  const names = new Set(chair.map((c) => personKey(c.name)).filter(Boolean));
+  return members.filter(
+    (m) => !emails.has(m.email.trim().toLowerCase()) && !names.has(personKey(m.name)),
+  );
 }
 
 /**
@@ -232,7 +275,20 @@ export async function sendAppointmentLetter(
   env: Env['Bindings'],
   repo: BoardRepo,
   board: BoardDetail,
-): Promise<{ sent: boolean; recipients: string[]; reason?: string }> {
+  /** Run every check and report who would receive it, but send nothing. */
+  options: {
+    dryRun?: boolean;
+    /** The office's edited version from "Check letter → Edit letter". Same recipients. */
+    edited?: { subject: string; html: string };
+  } = {},
+): Promise<{
+  sent: boolean;
+  recipients: string[];
+  reason?: string;
+  ready?: boolean;
+  directors?: string[];
+  preview?: { to: string; cc: string[]; subject: string; html: string };
+}> {
   const dates = templates.selectedDates(board);
   if (dates.length === 0) {
     return { sent: false, recipients: [], reason: 'No session date has been confirmed yet.' };
@@ -241,7 +297,7 @@ export async function sendAppointmentLetter(
     return { sent: false, recipients: [], reason: 'No session time has been confirmed yet.' };
   }
 
-  const hod = await hodContact(repo, board);
+  const hod = await hodContact(env, repo, board);
   const chairperson = board.chairperson;
   const chairName = chairperson?.name ?? hod?.name ?? 'Chairperson';
   const chairEmail = chairperson?.email ?? hod?.email ?? '';
@@ -250,14 +306,25 @@ export async function sendAppointmentLetter(
     return { sent: false, recipients: [], reason: 'No chairperson address for this board.' };
   }
 
-  // The chairperson is addressed; members are copied. Anyone listed as both
-  // is dropped from the copy list by the mailer.
-  const members: FacultyMember[] = board.members.filter(
-    (m) => m.email.toLowerCase() !== chairEmail.toLowerCase(),
-  );
+  // The chairperson is addressed; members are copied. The chairperson (the
+  // HoD) appears only as Chairperson — never again as a Member — even when
+  // their faculty row is under another address than the one they sign in with.
+  const members: FacultyMember[] = withoutChairperson(board.members, [
+    { email: chairEmail, name: chairName },
+    ...(hod ? [{ email: hod.email, name: hod.name }] : []),
+  ]);
+
+  // Directors: of the campus(es) the office chose for this board, or else —
+  // as the Apps Script portal did — of every campus the board's people are
+  // from. Addresses come from the workbook's App_Config (DIRECTOR_<campus>).
+  const directors = await repo.directorEmails().catch(() => ({}) as Record<string, string>);
+  const campuses = board.venueCampuses?.length
+    ? board.venueCampuses
+    : [...new Set([chairperson, ...members].map((p) => p?.campus ?? '').filter(Boolean))];
+  const directorCc = [...new Set(campuses.map((c) => directors[c]).filter((e): e is string => Boolean(e)))];
 
   const office = officeAddresses(env);
-  const rendered = templates.appointmentLetter(
+  const generated = templates.appointmentLetter(
     board,
     chairName,
     members,
@@ -265,10 +332,39 @@ export async function sendAppointmentLetter(
     board.sessionTime,
     examPeriod(env),
   );
+  // An edited letter replaces the subject and body; the plain-text part is
+  // rebuilt from it so both versions of the email say the same thing.
+  const rendered = options.edited
+    ? {
+        subject: options.edited.subject,
+        html: sanitiseLetterHtml(options.edited.html),
+        text: htmlToText(options.edited.html),
+      }
+    : generated;
+
+  const cc = [...members.map((m) => m.email), ...directorCc, ...office.cc, office.to];
+
+  if (options.dryRun) {
+    const notReady = await checkGmailReady(env);
+    return {
+      sent: false,
+      ready: !notReady,
+      recipients: [chairEmail, ...members.map((m) => m.email)],
+      directors: directorCc,
+      reason: notReady ?? undefined,
+      // Exactly what would be sent, for the "Check letter" preview.
+      preview: {
+        to: chairEmail,
+        cc: [...new Set(cc.filter((e) => e && e.toLowerCase() !== chairEmail.toLowerCase()))],
+        subject: rendered.subject,
+        html: rendered.html,
+      },
+    };
+  }
 
   const result = await sendEmail(env, {
     to: chairEmail,
-    cc: [...members.map((m) => m.email), ...office.cc, office.to],
+    cc,
     subject: rendered.subject,
     text: rendered.text,
     html: rendered.html,
@@ -282,7 +378,7 @@ export async function sendAppointmentLetter(
     recipients,
     reason:
       result.reason === 'not-configured'
-        ? 'Email is not configured on this deployment — the letter was logged instead of sent. Set RESEND_API_KEY.'
+        ? 'Email sending is not switched on — connect the office Gmail account under Users & Access. The letter was not sent.'
         : result.reason === 'no-recipient'
           ? 'No usable recipient address on this board.'
           : (result.detail ?? 'The mail provider rejected the message.'),
@@ -293,9 +389,11 @@ export function notifyChangesRequested(
   env: Env['Bindings'],
   repo: BoardRepo,
   board: BoardDetail,
+  /** The folder's access was just given back for these changes. */
+  folderReopened = false,
 ): Promise<void> {
   return notify('changes-requested', async () => {
-    const hod = await hodContact(repo, board);
+    const hod = await hodContact(env, repo, board);
     if (!hod) return;
 
     const office = officeAddresses(env);
@@ -304,6 +402,7 @@ export function notifyChangesRequested(
       hod.name,
       portalUrl(env),
       examPeriod(env),
+      folderReopened,
     );
     await dispatch(env, rendered, { to: hod.email, cc: office.cc });
   });
@@ -355,7 +454,7 @@ export function notifyBoardClosed(
 ): Promise<void> {
   return notify('board-closed', async () => {
     const office = officeAddresses(env);
-    const hod = await hodContact(repo, board);
+    const hod = await hodContact(env, repo, board);
 
     const people = new Map<string, string>();
     if (hod) people.set(hod.email.toLowerCase(), hod.name);
@@ -366,15 +465,228 @@ export function notifyBoardClosed(
       people.set(member.email.toLowerCase(), member.name);
     }
 
+    // Who was actually written to — the Closed Boards page shows it.
+    const outcome: { sent: { email: string; name: string }[]; failed: { email: string; reason: string }[] } = {
+      sent: [],
+      failed: [],
+    };
     for (const [email, name] of people) {
-      const rendered = templates.boardClosed(
-        board,
-        name,
-        office.to,
-        office.cc,
-        examPeriod(env),
-      );
-      await dispatch(env, rendered, { to: email, cc: office.cc });
+      // The acknowledgement goes to the office mailbox only — the CoE and
+      // Dy. CoE are not copied on the replies.
+      const rendered = templates.boardClosed(board, name, office.to, [], examPeriod(env));
+      const result = await dispatch(env, rendered, { to: email, cc: office.cc });
+      if (result.sent) outcome.sent.push({ email, name });
+      else outcome.failed.push({ email, reason: result.detail ?? result.reason });
     }
+    await repo.appendAuditLog({
+      timestamp: new Date().toISOString(),
+      actorEmail: 'system@notifications',
+      action: 'board_closed_emails',
+      boardId: board.boardId,
+      beforeJson: '{}',
+      afterJson: JSON.stringify(outcome),
+    });
   });
+}
+
+// ── Access revoked (files overdue) ───────────────────────────────────
+
+export interface RevokedEmailPlan {
+  hod: { email: string; name: string }[];
+  members: { email: string; name: string }[];
+}
+
+/**
+ * Who gets which version: the HoD and the chairperson the HoD version, each
+ * by name; every other member is on the one members' email. Each address
+ * once. A HoD also picked as a member (under any address) gets only the HoD
+ * version.
+ */
+export function revokedEmailPlan(
+  board: BoardDetail,
+  hod: { email: string; name: string } | null,
+): RevokedEmailPlan {
+  const chair = [
+    ...(hod ? [hod] : []),
+    ...(board.chairperson ? [{ email: board.chairperson.email, name: board.chairperson.name }] : []),
+  ];
+  const seen = new Set<string>();
+  const once = (p: { email: string; name: string }) => {
+    const key = p.email.trim().toLowerCase();
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  };
+  return {
+    hod: chair.filter(once),
+    members: withoutChairperson(board.members, chair)
+      .map((m) => ({ email: m.email, name: m.name }))
+      .filter(once),
+  };
+}
+
+/**
+ * Folder access removed → a notice to everyone who lost it, office copied:
+ * either the board was submitted and is under the office's scrutiny, or its
+ * time is over and the office is checking the folder. Off unless
+ * REVOKE_EMAIL_ENABLED is "true": while off it only logs who it would have
+ * written to. Never throws.
+ */
+export function notifyAccessRevoked(
+  env: Env['Bindings'],
+  repo: BoardRepo,
+  board: BoardDetail,
+  reason: templates.RevokeReason = 'timeOver',
+): Promise<void> {
+  return notify('access-revoked', async () => {
+    const plan = revokedEmailPlan(board, await hodContact(env, repo, board));
+    const everyone = [...plan.hod, ...plan.members];
+
+    if (env.REVOKE_EMAIL_ENABLED !== 'true') {
+      console.log(
+        `[Revoked] ${board.department} — emails disabled (REVOKE_EMAIL_ENABLED is not "true"); ` +
+          `would email: ${everyone.map((p) => p.email).join(', ') || 'nobody'}`,
+      );
+      return;
+    }
+
+    // When the board's time ended, written out in full ("Sunday, 4 October 2026, at 2:30 p.m.").
+    const dueAt = filesDueAt(board);
+    const due = dueAt ? templates.formatDeadline(dueAt) : null;
+    const office = officeAddresses(env);
+    const period = examPeriod(env);
+
+    const outcome: { sent: { email: string; name: string }[]; failed: { email: string; reason: string }[] } = {
+      sent: [],
+      failed: [],
+    };
+    const cc = [office.to, ...office.cc];
+    const record = (people: { email: string; name: string }[], result: Awaited<ReturnType<typeof dispatch>>) => {
+      for (const p of people) {
+        if (result.sent) outcome.sent.push(p);
+        else outcome.failed.push({ email: p.email, reason: result.detail ?? result.reason });
+      }
+    };
+    // The HoD: their own email, by name.
+    for (const p of plan.hod) {
+      record([p], await dispatch(env, templates.accessRevokedHod(board, p.name, due, period, reason), { to: p.email, cc }));
+    }
+    // The members: one email, all of them in To.
+    if (plan.members.length > 0) {
+      record(
+        plan.members,
+        await dispatch(env, templates.accessRevokedMembers(board, due, period, reason), {
+          to: plan.members.map((p) => p.email),
+          cc,
+        }),
+      );
+    }
+
+    await repo.appendAuditLog({
+      timestamp: new Date().toISOString(),
+      actorEmail: 'system@notifications',
+      action: 'access_revoked_emails',
+      boardId: board.boardId,
+      beforeJson: '{}',
+      afterJson: JSON.stringify(outcome),
+    });
+  });
+}
+
+// ── Deadline reminders ───────────────────────────────────────────────
+
+export interface ReminderPlanItem {
+  boardId: string;
+  department: string;
+  kind: 'due-today' | 'overdue';
+  dueDate: string;
+  daysOverdue: number;
+  hodEmail: string | null;
+  hodName: string | null;
+  /** What happened: sent, would-send (preview/disabled), already-sent-today, no-hod, failed. */
+  outcome: 'sent' | 'would-send' | 'already-sent-today' | 'no-hod' | 'failed';
+}
+
+/**
+ * The daily deadline check (09:00 IST, see wrangler.jsonc "triggers").
+ *
+ * For every scheduled board whose files are not confirmed: on the last
+ * allowed day the HoD gets a "due today" note; on every day after, an
+ * "overdue" note — until they press "Notify admin — files complete" or the
+ * board is closed. The office is copied on both.
+ *
+ * Off unless REMINDERS_ENABLED is "true", and `dryRun` never sends: both
+ * return the plan so it can be checked first. A board is claimed per day in
+ * the BoardStore before its mail goes out, so a doubled run cannot send twice.
+ */
+export async function runDeadlineReminders(
+  env: Env['Bindings'],
+  repo: BoardRepo,
+  options: { dryRun?: boolean; now?: Date } = {},
+): Promise<{ enabled: boolean; day: string; items: ReminderPlanItem[] }> {
+  const now = options.now ?? new Date();
+  const enabled = env.REMINDERS_ENABLED === 'true';
+  const send = enabled && !options.dryRun;
+  const day = todayInIndia(now);
+
+  const office: SessionUser = { email: 'system@reminders', name: 'Reminders', role: 'admin', departments: [] };
+  const store = env.BOARD_STORE.get(env.BOARD_STORE.idFromName(BOARD_STORE_ID));
+  const items: ReminderPlanItem[] = [];
+
+  for (const summary of await repo.listBoards(office)) {
+    const kind = filesDueToday(summary, now) ? 'due-today' : filesOverdue(summary, now) ? 'overdue' : null;
+    if (!kind) continue;
+
+    const board = await repo.getBoard(summary.boardId);
+    if (!board) continue;
+
+    const dueDate = filesDueDate(board) ?? '';
+    const late = daysOverdue(board, now);
+    const hod = await hodContact(env, repo, board);
+    const item: ReminderPlanItem = {
+      boardId: board.boardId,
+      department: board.department,
+      kind,
+      dueDate,
+      daysOverdue: late,
+      hodEmail: hod?.email ?? null,
+      hodName: hod?.name ?? null,
+      outcome: 'would-send',
+    };
+    items.push(item);
+
+    if (!hod) {
+      item.outcome = 'no-hod';
+      continue;
+    }
+    if (!send) continue;
+
+    if (!(await store.claimReminder(board.boardId, day, kind))) {
+      item.outcome = 'already-sent-today';
+      continue;
+    }
+
+    const rendered =
+      kind === 'due-today'
+        ? templates.filesDueTodayReminder(board, hod.name, dueDate, portalUrl(env), examPeriod(env))
+        : templates.filesOverdueReminder(board, hod.name, dueDate, late, portalUrl(env), examPeriod(env));
+    const officeAddr = officeAddresses(env);
+    const result = await dispatch(env, rendered, { to: hod.email, cc: [officeAddr.to, ...officeAddr.cc] });
+    item.outcome = result.sent ? 'sent' : 'failed';
+
+    await repo.appendAuditLog({
+      timestamp: new Date().toISOString(),
+      actorEmail: 'system@reminders',
+      action: `reminder_${kind}`,
+      boardId: board.boardId,
+      beforeJson: '{}',
+      afterJson: JSON.stringify({ to: hod.email, dueDate, daysOverdue: late, sent: result.sent }),
+    });
+  }
+
+  console.log(
+    `[Reminders] ${day} — ${enabled ? (options.dryRun ? 'preview' : 'sending') : 'disabled (REMINDERS_ENABLED is not "true")'}: ` +
+      (items.map((i) => `${i.department}:${i.kind}:${i.outcome}`).join(', ') || 'nothing due'),
+  );
+  return { enabled, day, items };
 }

@@ -30,7 +30,7 @@ export async function getRepo(env: Env['Bindings']): Promise<BoardRepo> {
     privateKey: env.GOOGLE_SA_PRIVATE_KEY,
   });
 
-  return createSheetsRepo(env.SPREADSHEET_ID, accessToken, env.CACHE);
+  return createSheetsRepo(env, accessToken);
 }
 
 export async function getDriveRepo(env: Env['Bindings']): Promise<DriveRepo> {
@@ -41,5 +41,5 @@ export async function getDriveRepo(env: Env['Bindings']): Promise<DriveRepo> {
     privateKey: env.GOOGLE_SA_PRIVATE_KEY,
   });
 
-  return createDriveRepo(accessToken);
+  return createDriveRepo(env, accessToken, createSheetsRepo(env, accessToken));
 }

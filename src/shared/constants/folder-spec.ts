@@ -39,9 +39,15 @@ export const PRE_QPSB_FOLDERS: FolderSpec[] = [
   { key: 'formattedQp', folderName: '6) Formatted QP', label: 'Formatted QP', required: true },
 ];
 
+/**
+ * The folder the post-QPSB subfolders live in, inside each board's folder.
+ * Matched ignoring the leading "7) " the Apps Script portal numbered it with.
+ */
+export const POST_QPSB_PARENT_FOLDER = 'Final Submission - Folder for online QPSB';
+
 /** Tab 2 — Post-QPSB check. All four are required. */
 export const POST_QPSB_FOLDERS: FolderSpec[] = [
-  { key: 'wordTrack', folderName: 'Word Track', label: 'Word Track', required: true },
+  { key: 'wordTrack', folderName: 'Word track', label: 'Word Track', required: true },
   { key: 'finalSynopsis', folderName: 'Final Synopsis', label: 'Scrutinised Synopsis', required: true },
   { key: 'wordMaster', folderName: 'Word Master', label: 'Word Master', required: true },
   { key: 'pdfMaster', folderName: 'PDF Master', label: 'PDF Master', required: true },

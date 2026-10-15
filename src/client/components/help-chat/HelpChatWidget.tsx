@@ -142,6 +142,21 @@ export function HelpChatWidget() {
     });
   }, [liveMessages.length, view, typingPeer]);
 
+  // Arriving from a "Reply" button in an email (…/constitution?chat=<id>):
+  // open the help chat straight to that conversation, then tidy the address
+  // bar so a refresh doesn't keep reopening it.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const fromEmail = url.searchParams.get('chat');
+    if (!fromEmail) return;
+    setOpen(true);
+    setView('live');
+    setComposingNew(false);
+    setThreadId(fromEmail);
+    url.searchParams.delete('chat');
+    window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+  }, []);
+
   // Opening a thread pulls its transcript — the list arrives without one, so
   // a HoD with a dozen past questions is not sent a dozen transcripts.
   useEffect(() => {
@@ -611,7 +626,7 @@ function LiveView({
             onChange={(e) => onSetBoard(e.target.value || null)}
             className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs text-slate-800 focus:border-brand-500 focus:ring-1 focus:ring-brand-500 focus:outline-none"
           >
-            <option value="">No particular programme</option>
+            <option value="">No particular board</option>
             {boards.map((b) => (
               <option key={b.boardId} value={b.boardId}>
                 {b.programme}

@@ -14,8 +14,17 @@ import type {
   FacultyMember,
   FacultyOverride,
   FacultyOverrideAction,
+  FolderLock,
   SessionUser,
 } from '@shared/types';
+
+/** The folder-sharing fields the portal keeps on a board. */
+export type FolderAccessPatch = Partial<
+  Pick<
+    BoardDetail,
+    'folderLock' | 'folderLockedAt' | 'nightLock' | 'accessRemoval' | 'accessRemovedAt' | 'accessRestoredAt' | 'finalCopy'
+  >
+>;
 
 export interface AuditEntry {
   timestamp: string;
@@ -37,6 +46,19 @@ export interface SaveFacultyOverrideInput {
   campus: string;
   action: FacultyOverrideAction;
   reason?: string;
+}
+
+/** One person on the campus page: every department they examine for. */
+export interface FacultyDirectoryEntry {
+  email: string;
+  name: string;
+  departments: string[];
+  /** Blank until an admin sets it. */
+  campus: string;
+  /** A campus already known from an override, offered but not yet saved. */
+  suggestedCampus: string;
+  updatedBy: string | null;
+  updatedAt: string | null;
 }
 
 export interface BoardRepo {
@@ -85,7 +107,17 @@ export interface BoardRepo {
    */
   listFacultyAuditLog(department: string): Promise<FacultyAuditRow[]>;
 
+  /** Everyone who can be nominated anywhere, with their campus — the campus page. */
+  listFacultyDirectory(): Promise<FacultyDirectoryEntry[]>;
+
   // ── writes ─────────────────────────────────────────────────────────
+
+  /** Sets campuses by email; a blank campus clears it. Returns how many changed. */
+  setFacultyCampuses(
+    rows: { email: string; campus: string }[],
+    actor: SessionUser,
+  ): Promise<number>;
+
   // Each takes the actor and the expected version; implementations must
   // reject a stale version rather than clobber (docs §7).
   submitConstitution(
@@ -121,6 +153,8 @@ export interface BoardRepo {
     dates: string[],
     time: string,
     expectedVersion: number,
+    /** 1, 2 or 3 — how many days the session runs. */
+    numberOfDays: number,
   ): Promise<BoardDetail>;
 
   /** Admin flags the post-QPSB files for correction; only valid once Locked. */
@@ -138,6 +172,26 @@ export interface BoardRepo {
    */
   markFilesComplete(boardId: string, actor: SessionUser): Promise<BoardDetail>;
 
+  /**
+   * Records a folder lock (who was turned from editor to viewer), or with
+   * `null` that the folder was unlocked again.
+   */
+  markFolderLocked(boardId: string, actor: SessionUser, lock: FolderLock | null): Promise<BoardDetail>;
+
+  /** Audit entries with these actions, oldest first. */
+  auditByActions(actions: string[]): Promise<AuditEntry[]>;
+
+  /**
+   * Records what the portal did to the folder's sharing — the nightly
+   * view-only lock, the overdue removal, or their undoing. Audited as `action`.
+   */
+  updateFolderAccess(
+    boardId: string,
+    actor: SessionUser,
+    action: string,
+    patch: FolderAccessPatch,
+  ): Promise<BoardDetail>;
+
   /** HoD confirms the flagged corrections are done, clearing the flag. */
   acknowledgeChanges(
     boardId: string,
@@ -149,6 +203,47 @@ export interface BoardRepo {
    * Admin closes the board once the QPSB session is done, revoking Drive
    * access. Irreversible — rejects a board that is already closed.
    */
+  /**
+   * Admin records a board agreed outside the portal: the given chairperson
+   * (a HoD of this department), members, date(s) and time, saved as Locked.
+   * Sends nothing; audited as entered on the HoD's behalf.
+   */
+  setBoardDetails(
+    boardId: string,
+    actor: SessionUser,
+    details: {
+      chairperson: { email: string; name: string };
+      facultyEmails: string[];
+      dates: string[];
+      time: string;
+      numberOfDays: number;
+      /** Campus(es) whose Director is copied on the appointment letter. */
+      campuses: string[];
+    },
+    expectedVersion: number,
+  ): Promise<BoardDetail>;
+
+  /**
+   * Admin changes only the board's members (e.g. removes one already
+   * approved). Status, chairperson, dates and time are left as they are.
+   */
+  setMembers(
+    boardId: string,
+    actor: SessionUser,
+    facultyEmails: string[],
+    expectedVersion: number,
+  ): Promise<BoardDetail>;
+
+  /**
+   * Admin reopens the board for the HoD to constitute again: back to Not
+   * Submitted, with the member list emptied and approval,
+   * dates, time and "files complete" cleared. Folder access is untouched.
+   */
+  reopenForReconstitution(boardId: string, actor: SessionUser, expectedVersion: number): Promise<BoardDetail>;
+
+  /** Campus → Director email, from the workbook's App_Config (DIRECTOR_<campus>). */
+  directorEmails(): Promise<Record<string, string>>;
+
   closeBoard(
     boardId: string,
     actor: SessionUser,

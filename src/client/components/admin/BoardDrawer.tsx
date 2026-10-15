@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CalendarCheck, Download, X } from 'lucide-react';
 import type { BoardSummary } from '@shared/types';
+import { courseCodeLabel } from '@shared/domain/course';
+import { filesDueDate } from '@shared/domain/board-overdue';
 import { formatDateLong } from '@/lib/format';
 import { useBoard } from '@/lib/hooks';
 import { DRAWER_MS, prefersReducedMotion } from '@/lib/motion';
 import { StatusBadge } from '../ui/StatusBadge';
 import { ErrorState, LoadingState } from '../ui/states';
 import { BoardActions } from './BoardActions';
+import { SetBoardDetails } from './SetBoardDetails';
+import { EditMembers } from './EditMembers';
+import { FinalCopyStatus } from './FinalCopyStatus';
 
 /**
  * Everything about one board, in a panel with room for it.
@@ -135,10 +140,10 @@ export function BoardDrawer({
               id="board-drawer-title"
               className="text-base font-bold text-brand-600"
             >
-              {board.programme}
+              {board.department}
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              {board.department} · {board.degreeShort} · {board.courseCount} courses
+              {board.degreeShort} · {board.courseCount} courses
             </p>
           </div>
           <button
@@ -179,7 +184,16 @@ export function BoardDrawer({
                   <p className="mt-1 text-sm text-emerald-800">
                     {scheduled.map((d) => formatDateLong(d.date)).join(' · ')}
                     {detail.sessionTime && ` at ${detail.sessionTime}`}
+                    {detail.numberOfDays &&
+                      ` · ${detail.numberOfDays} ${detail.numberOfDays === 1 ? 'day' : 'days'}`}
                   </p>
+                  {filesDueDate(detail) && !detail.closed && (
+                    <p className="mt-1 text-xs text-emerald-800">
+                      {detail.filesCompleteAt
+                        ? 'Files confirmed complete by the HoD.'
+                        : `Files due by ${formatDateLong(filesDueDate(detail)!)}${detail.sessionTime ? `, ${detail.sessionTime}` : ''}.`}
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -189,25 +203,27 @@ export function BoardDrawer({
                     Board closed
                   </p>
                   <p className="mt-0.5 text-sm text-slate-600">
-                    Drive access has been withdrawn. The office copy is
-                    available here.
+                    Drive access has been withdrawn. The office copy can be
+                    downloaded below.
                   </p>
-
-                  {/*
-                    A plain link, not a fetch: the response is a stream the
-                    browser should hand straight to the download manager.
-                    Pulling it through JavaScript would buffer the whole
-                    archive in the tab to rebuild what the browser already
-                    does natively.
-                  */}
-                  <a
-                    href={`/api/downloads/qpsb?boardId=${encodeURIComponent(board.boardId)}`}
-                    className="mt-3 inline-flex items-center gap-2 rounded-md bg-brand-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-brand-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
-                  >
-                    <Download className="h-4 w-4" aria-hidden="true" />
-                    Download board folder (.zip)
-                  </a>
                 </div>
+              )}
+
+              {detail.status === 'Locked' && (
+                /*
+                  A plain link, not a fetch: the response is a stream the
+                  browser should hand straight to the download manager.
+                  Pulling it through JavaScript would buffer the whole
+                  archive in the tab to rebuild what the browser already
+                  does natively.
+                */
+                <a
+                  href={`/api/downloads/qpsb?boardId=${encodeURIComponent(board.boardId)}`}
+                  className="inline-flex items-center gap-2 rounded-md bg-brand-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-brand-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
+                >
+                  <Download className="h-4 w-4" aria-hidden="true" />
+                  Download board folder (.zip)
+                </a>
               )}
 
               <Section title="Chairperson">
@@ -235,8 +251,8 @@ export function BoardDrawer({
                 <ul className="space-y-1">
                   {detail.courses.map((c) => (
                     <li key={c.courseCode} className="flex gap-2 text-xs">
-                      <span className="font-mono font-semibold text-brand-700">
-                        {c.courseCode}
+                      <span className="shrink-0 font-mono font-semibold text-brand-700">
+                        {courseCodeLabel(c)}
                       </span>
                       <span className="text-slate-600">{c.courseTitle}</span>
                     </li>
@@ -250,17 +266,30 @@ export function BoardDrawer({
                   <Row label="Actioned by" value={detail.actionBy} at={detail.actionAt} />
                 </dl>
               </Section>
+
+              {/* Actions scroll with the details. They used to sit in a fixed
+                  footer, and once they grew (letter, lock, Set board details)
+                  they squeezed the details into a sliver with its own scrollbar. */}
+              <section className="-mx-5 space-y-3 border-t border-slate-200 bg-slate-50 px-5 py-4">
+                <h3 className="text-xs font-bold tracking-wide text-slate-500 uppercase">Actions</h3>
+                <BoardActions board={detail} />
+                <FinalCopyStatus board={detail} />
+                <EditMembers
+                  key={`members:${detail.boardId}:${detail.version}`}
+                  board={detail}
+                  faculty={data?.faculty ?? []}
+                />
+                <SetBoardDetails
+                  // Remount when the board changes, so the form starts from
+                  // what was just saved rather than from stale local state.
+                  key={`${detail.boardId}:${detail.version}`}
+                  board={detail}
+                  faculty={data?.faculty ?? []}
+                />
+              </section>
             </>
           )}
         </div>
-
-        <footer className="border-t border-slate-200 bg-slate-50 px-5 py-4">
-          {detail ? (
-            <BoardActions board={detail} />
-          ) : (
-            <span className="text-sm text-slate-400">Loading actions…</span>
-          )}
-        </footer>
       </div>
     </div>
   );

@@ -1,4 +1,4 @@
-import { AlertTriangle, ChevronRight } from 'lucide-react';
+import { AlertTriangle, ChevronRight, FileCheck2 } from 'lucide-react';
 import type { BoardSummary } from '@shared/types';
 import { filesOverdue, overdueLabel } from '@shared/domain/board-overdue';
 import { formatDateDMY } from '@/lib/format';
@@ -70,8 +70,7 @@ export function BoardRow({
       className={`align-middle transition ${rowTone}`}
     >
       <td className={pad}>
-        <p className="font-semibold text-brand-600">{summary.programme}</p>
-        <p className="text-xs text-slate-500">{summary.department}</p>
+        <p className="font-semibold text-brand-600">{summary.department}</p>
 
         {overdue && (
           // The colour alone would not reach a screen reader, or anyone who
@@ -79,6 +78,21 @@ export function BoardRow({
           <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-red-600 px-2 py-0.5 text-[11px] font-bold text-white">
             <AlertTriangle className="h-3 w-3" aria-hidden="true" />
             Files not confirmed · {lateBy}
+          </p>
+        )}
+
+        {/* What the HoD has told the office — "Notify admin" used to change
+            nothing visible here, so it looked as though it had not worked. */}
+        {summary.filesCompleteAt && (
+          <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
+            <FileCheck2 className="h-3 w-3" aria-hidden="true" />
+            HoD: files complete · {formatDateDMY(summary.filesCompleteAt.slice(0, 10))}
+          </p>
+        )}
+        {summary.changesRequested && (
+          <p className="mt-1 ml-1 inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+            <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+            Changes requested · with the HoD
           </p>
         )}
       </td>
@@ -120,7 +134,7 @@ export function BoardRow({
         >
           Review
           <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-          <span className="sr-only">{summary.programme}</span>
+          <span className="sr-only">{summary.department}</span>
         </button>
       </td>
     </tr>

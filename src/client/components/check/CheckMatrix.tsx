@@ -1,5 +1,6 @@
-import { AlertCircle, Check, FolderX, Minus } from 'lucide-react';
-import type { CheckResult, FolderCheck } from '@shared/types';
+import { AlertCircle, Check, FolderX, Loader2, Minus, ShieldCheck } from 'lucide-react';
+import type { BlueprintStatus, CheckResult, FolderCheck } from '@shared/types';
+import { useBlueprintStatus } from '@/lib/hooks';
 import { foldersFor, type CheckType } from '@shared/constants/folder-spec';
 
 /**
@@ -27,6 +28,9 @@ export function CheckMatrix({
     );
 
   const rows = problemsOnly ? result.rows.filter(isProblem) : result.rows;
+  // Read separately (its own request); shown once a Blueprint folder is set.
+  const blueprint = useBlueprintStatus(result.boardId);
+  const showBlueprint = blueprint.isPending || Boolean(blueprint.data?.configured) || Boolean(blueprint.error);
 
   if (rows.length === 0) {
     return (
@@ -50,6 +54,9 @@ export function CheckMatrix({
                 )}
               </th>
             ))}
+            {showBlueprint && (
+              <th scope="col" className="px-3 py-2.5 text-center">Blueprint</th>
+            )}
           </tr>
         </thead>
 
@@ -73,12 +80,65 @@ export function CheckMatrix({
                   />
                 </td>
               ))}
+              {showBlueprint && (
+                <td className="px-3 py-2.5 text-center">
+                  <BlueprintCell
+                    status={blueprint.data?.statuses[row.courseCode]}
+                    loading={blueprint.isPending}
+                    failed={Boolean(blueprint.error)}
+                  />
+                </td>
+              )}
             </tr>
           ))}
         </tbody>
       </table>
     </div>
   );
+}
+
+/**
+ * The course's blueprint, read the old portal's way: its spreadsheet in the
+ * Blueprint folder, "qpsbCompletion" = "Complete" (server/blueprints/status.ts).
+ */
+function BlueprintCell({
+  status,
+  loading,
+  failed,
+}: {
+  status: BlueprintStatus | undefined;
+  loading: boolean;
+  failed: boolean;
+}) {
+  const pill = 'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold';
+  if (loading) {
+    return (
+      <span className="inline-flex items-center gap-1 text-xs text-slate-400">
+        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+        Checking
+      </span>
+    );
+  }
+  if (failed || status === 'error') {
+    return <span className={`${pill} bg-red-50 text-red-800`}>Could not read</span>;
+  }
+  if (status === 'completed') {
+    return (
+      <span className={`${pill} bg-emerald-50 text-emerald-800`}>
+        <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+        Completed
+      </span>
+    );
+  }
+  if (status === 'not_completed') {
+    return (
+      <span className={`${pill} bg-amber-50 text-amber-800`}>
+        <AlertCircle className="h-3.5 w-3.5" aria-hidden="true" />
+        Not completed
+      </span>
+    );
+  }
+  return <span className="text-xs text-slate-400">No blueprint file</span>;
 }
 
 /**

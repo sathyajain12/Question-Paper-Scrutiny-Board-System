@@ -63,28 +63,52 @@ export function buildAuthorizationUrl(params: {
   state: string;
   codeChallenge: string;
   hostedDomain: string;
+  /**
+   * Extra: connecting the office Gmail account asks for `gmail.send` and a
+   * refresh token (offline + consent, or Google omits it on a repeat grant),
+   * and pre-selects the account that must do the granting.
+   */
+  gmailSend?: { loginHint: string };
 }): string {
   const url = new URL(AUTH_ENDPOINT);
   url.searchParams.set('client_id', params.clientId);
   url.searchParams.set('redirect_uri', params.redirectUri);
   url.searchParams.set('response_type', 'code');
-  url.searchParams.set('scope', 'openid email profile');
+  url.searchParams.set(
+    'scope',
+    params.gmailSend ? `openid email profile ${GMAIL_SEND_SCOPE} ${DRIVE_SCOPE}` : 'openid email profile',
+  );
   url.searchParams.set('state', params.state);
   url.searchParams.set('code_challenge', params.codeChallenge);
   url.searchParams.set('code_challenge_method', 'S256');
   // A hint, not a guarantee — Google will still return accounts from other
   // domains, which is why the callback re-checks `hd` on the ID token.
   url.searchParams.set('hd', params.hostedDomain);
-  // Always show the chooser: institute machines are shared, and silently
-  // reusing whichever account happens to be signed in is a real hazard here.
-  url.searchParams.set('prompt', 'select_account');
+  if (params.gmailSend) {
+    url.searchParams.set('access_type', 'offline');
+    url.searchParams.set('prompt', 'select_account consent');
+    url.searchParams.set('login_hint', params.gmailSend.loginHint);
+  } else {
+    // Always show the chooser: institute machines are shared, and silently
+    // reusing whichever account happens to be signed in is a real hazard here.
+    url.searchParams.set('prompt', 'select_account');
+  }
   return url.toString();
 }
+
+export const GMAIL_SEND_SCOPE = 'https://www.googleapis.com/auth/gmail.send';
+/**
+ * Asked of the same office account: the final-submission copy is made as that
+ * account, so the admin owns every copied folder and file.
+ */
+export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive';
 
 // ── Code exchange + verification ─────────────────────────────────────
 
 interface TokenResponse {
   id_token?: string;
+  refresh_token?: string;
+  scope?: string;
   error?: string;
   error_description?: string;
 }
@@ -96,6 +120,17 @@ export async function exchangeCode(params: {
   clientSecret: string;
   redirectUri: string;
 }): Promise<string> {
+  return (await exchangeCodeForTokens(params)).idToken;
+}
+
+/** As exchangeCode, but also returns the refresh token and granted scopes. */
+export async function exchangeCodeForTokens(params: {
+  code: string;
+  codeVerifier: string;
+  clientId: string;
+  clientSecret: string;
+  redirectUri: string;
+}): Promise<{ idToken: string; refreshToken: string | null; scopes: string[] }> {
   const res = await fetch(TOKEN_ENDPOINT, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -116,7 +151,11 @@ export async function exchangeCode(params: {
     throw new Error(`Google rejected the authorization code: ${detail}`);
   }
 
-  return body.id_token;
+  return {
+    idToken: body.id_token,
+    refreshToken: body.refresh_token ?? null,
+    scopes: (body.scope ?? '').split(' ').filter(Boolean),
+  };
 }
 
 /**

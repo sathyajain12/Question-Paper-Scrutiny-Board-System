@@ -51,6 +51,18 @@ export const supportClientFrameSchema = z.discriminatedUnion('type', [
           `Keep it under ${MAX_SUPPORT_MESSAGE_LENGTH} characters.`,
         ),
       image: imagePayload.optional(),
+      /**
+       * Admin only, with no conversationId: start a new thread with this HoD.
+       * Only honoured from an administrator's socket — the server ignores it
+       * from anyone else.
+       */
+      toHod: z
+        .object({
+          email: z.string().trim().toLowerCase().email(),
+          name: z.string().trim().min(1).max(120),
+          departments: z.array(z.string().trim().min(1).max(80)).max(40),
+        })
+        .optional(),
     })
     .refine((f) => f.text.length > 0 || f.image !== undefined, {
       message: 'Type a message first.',

@@ -67,7 +67,13 @@ interface SupportContextValue {
   deleteConversation: (conversationId: string) => void;
   /** Last rejection from the server — a too-long message, a stale thread. */
   error: string | null;
-  send: (text: string, conversationId?: string, image?: PreparedImage) => void;
+  send: (
+    text: string,
+    conversationId?: string,
+    image?: PreparedImage,
+    /** Admin only, with no conversationId: start a thread with this HoD. */
+    toHod?: { email: string; name: string; departments: string[] },
+  ) => void;
   /** Call on every keystroke — throttling happens here, not at the call site. */
   notifyTyping: (conversationId?: string) => void;
   markRead: (conversationId: string) => void;
@@ -345,10 +351,15 @@ export function SupportProvider({
   }, []);
 
   const send = useCallback(
-    (text: string, conversationId?: string, image?: PreparedImage) => {
+    (
+      text: string,
+      conversationId?: string,
+      image?: PreparedImage,
+      toHod?: { email: string; name: string; departments: string[] },
+    ) => {
       const trimmed = text.trim();
       if (!trimmed && !image) return;
-      if (!post({ type: 'send', conversationId, text: trimmed, image })) {
+      if (!post({ type: 'send', conversationId, text: trimmed, image, toHod })) {
         setError('Not connected — your message was not sent. Retrying…');
       }
     },

@@ -7,12 +7,15 @@
  * appointment letters in Phase 5 are the next one, and they should come
  * through here rather than growing a second path.
  *
- * Whenever the API key or the recipient is unset, this logs the message
- * instead of sending it. That means the workflow is wired end to end before
- * credentials exist — the alternative, throwing, would make the support desk
- * and every board action unusable in development.
+ * Mail goes out through the office Gmail account an administrator connects
+ * from the portal (see gmail.ts). Until one is connected, or when the
+ * recipient is unset, this logs the message instead of sending it. That means
+ * the workflow is wired end to end before sending is switched on — the
+ * alternative, throwing, would make every board action fail.
  */
 import type { Env } from '../env';
+import type { MailConnection } from '../durable-objects/board-store';
+import { gmailConnection, sendViaGmail } from './gmail';
 
 export interface OutboundEmail {
   to: string | string[];
@@ -30,7 +33,8 @@ export interface OutboundEmail {
 
 /** An addressee plus the people copied — what the notification layer resolves to. */
 export interface RenderedEmailRecipients {
-  to: string;
+  /** One address, or several on a single email (the board's members). */
+  to: string | string[];
   cc: string[];
 }
 
@@ -41,8 +45,6 @@ export type MailResult =
       reason: 'not-configured' | 'no-recipient' | 'failed';
       detail?: string;
     };
-
-const RESEND_ENDPOINT = 'https://api.resend.com/emails';
 
 /**
  * A configured address is one someone will actually receive. The seeded
@@ -55,16 +57,11 @@ export function isRealAddress(address: string | undefined | null): boolean {
   return trimmed.length > 0 && !trimmed.startsWith('TODO') && trimmed.includes('@');
 }
 
-/** Can the transport send at all? Per-recipient validity is checked separately. */
-export function isMailConfigured(env: Env['Bindings']): boolean {
-  return Boolean(env.RESEND_API_KEY);
-}
-
 function recipients(value: string | string[] | undefined): string[] {
   if (!value) return [];
   const list = Array.isArray(value) ? value : [value];
   // Dedupe case-insensitively: the HoD is usually also a board member, and a
-  // duplicated address makes Resend reject the whole message.
+  // duplicated address is noise in every inbox it reaches.
   const seen = new Set<string>();
   return list
     .map((address) => address.trim())
@@ -91,10 +88,18 @@ export async function sendEmail(
     return { sent: false, reason: 'no-recipient' };
   }
 
-  // No API key is the normal state in development, so log the whole message
-  // rather than a one-line warning — this is how the workflow gets reviewed
-  // before credentials exist.
-  if (!isMailConfigured(env)) {
+  let connection: MailConnection | null;
+  try {
+    connection = await gmailConnection(env);
+  } catch (error) {
+    console.error('[Mail] Could not read the Gmail connection', error);
+    connection = null;
+  }
+
+  // No connected account is the normal state in development and until an
+  // admin connects Gmail, so log the whole message rather than a one-line
+  // warning — this is how the workflow gets reviewed before sending is on.
+  if (!connection) {
     console.log(
       `[Mail·unsent] to=${to.join(', ')}` +
         (cc.length ? ` cc=${cc.join(', ')}` : '') +
@@ -104,32 +109,17 @@ export async function sendEmail(
   }
 
   try {
-    const response = await fetch(RESEND_ENDPOINT, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${env.RESEND_API_KEY}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        from: `QPSB Portal <no-reply@${env.GOOGLE_WORKSPACE_DOMAIN}>`,
-        to,
-        ...(cc.length ? { cc } : {}),
-        subject: email.subject,
-        text: email.text,
-        ...(email.html ? { html: email.html } : {}),
-      }),
+    await sendViaGmail(env, connection, {
+      to,
+      cc,
+      subject: email.subject,
+      text: email.text,
+      ...(email.html ? { html: email.html } : {}),
     });
-
-    if (!response.ok) {
-      const detail = await response.text().catch(() => '');
-      console.error(`[Mail] ${response.status} sending "${email.subject}": ${detail}`);
-      return { sent: false, reason: 'failed', detail };
-    }
-
     return { sent: true };
   } catch (error) {
     // A notification is best-effort: never let it take down the caller.
-    console.error('[Mail] Request failed', error);
+    console.error(`[Mail] Failed sending "${email.subject}"`, error);
     return {
       sent: false,
       reason: 'failed',

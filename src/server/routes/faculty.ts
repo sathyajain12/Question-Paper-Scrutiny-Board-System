@@ -19,6 +19,7 @@ import {
   departmentQuerySchema,
   deleteFacultyOverrideSchema,
   saveFacultyOverrideSchema,
+  setCampusesSchema,
 } from '@shared/schemas/faculty';
 
 const faculty = new Hono<Env>();
@@ -96,6 +97,21 @@ faculty.get(
     return c.json({ nominations: await repo.findActiveNominations(department, email) });
   },
 );
+
+/**
+ * Everyone who can be nominated, with their campus. The workbook has no
+ * campus column, so campuses are kept in the app and set from this list.
+ */
+faculty.get('/campuses', async (c) => {
+  const repo = await getRepo(c.env);
+  return c.json({ people: await repo.listFacultyDirectory() });
+});
+
+faculty.post('/campuses', zValidator('json', setCampusesSchema), async (c) => {
+  const repo = await getRepo(c.env);
+  const changed = await repo.setFacultyCampuses(c.req.valid('json').rows, c.get('user'));
+  return c.json({ changed, people: await repo.listFacultyDirectory() });
+});
 
 /** Full override history for a department, including removed overrides. */
 faculty.get(

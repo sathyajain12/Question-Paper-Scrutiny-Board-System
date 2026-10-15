@@ -8,6 +8,7 @@
  *
  * State lives in module scope, so it resets whenever the Worker reloads.
  */
+import { reopen } from './reopen';
 import { assertTransition } from '@shared/domain/board-state';
 import type {
   ActiveNomination,
@@ -26,7 +27,12 @@ import {
   FIXTURE_FACULTY,
   FIXTURE_FACULTY_OVERRIDES,
 } from './fixtures';
-import type { AuditEntry, BoardRepo, SaveFacultyOverrideInput } from './types';
+import type {
+  AuditEntry,
+  BoardRepo,
+  FacultyDirectoryEntry,
+  SaveFacultyOverrideInput,
+} from './types';
 
 // Deep clone so mutations don't leak back into the fixture module.
 let boards: BoardDetail[] = structuredClone(FIXTURE_BOARDS);
@@ -34,19 +40,28 @@ let facultyOverrides: FacultyOverride[] = structuredClone(
   FIXTURE_FACULTY_OVERRIDES,
 );
 const auditLog: AuditEntry[] = [];
+/** Campus edits made on the campus page, over the fixtures' own campuses. */
+const campusEdits = new Map<string, string>();
 
 /** Test hook — restores fixtures between runs. */
 export function resetMockData(): void {
   boards = structuredClone(FIXTURE_BOARDS);
   facultyOverrides = structuredClone(FIXTURE_FACULTY_OVERRIDES);
   auditLog.length = 0;
+  campusEdits.clear();
 }
 
 function toSummary(b: BoardDetail): BoardSummary {
-  const { boardId, degree, degreeShort, department, programme, status, courseCount, submittedBy, submittedAt, members, availableDates, sessionTime, changesRequested, filesCompleteAt, closed, version } = b;
+  const { boardId, degree, degreeShort, department, programme, status, courseCount, submittedBy, submittedAt, members, availableDates, sessionTime, changesRequested, filesCompleteAt, closed, version, numberOfDays, folderLockedAt, accessRemovedAt, accessRestoredAt, nightLock, finalCopy } = b;
   return {
     boardId, degree, degreeShort, department, programme, status, courseCount,
     submittedBy, submittedAt, sessionTime, changesRequested, filesCompleteAt, closed, version,
+    numberOfDays: numberOfDays ?? null,
+    folderLockedAt: folderLockedAt ?? null,
+    accessRemovedAt: accessRemovedAt ?? null,
+    accessRestoredAt: accessRestoredAt ?? null,
+    nightLocked: Boolean(nightLock),
+    finalCopy: finalCopy ?? null,
     // Cloned so a caller mutating the summary cannot reach into the board.
     members: [...members],
     availableDates: availableDates.map((d) => ({ ...d })),
@@ -248,6 +263,36 @@ export function createMockRepo(): BoardRepo {
       return rows.reverse();
     },
 
+    async listFacultyDirectory(): Promise<FacultyDirectoryEntry[]> {
+      const people = new Map<string, FacultyDirectoryEntry>();
+      for (const f of FIXTURE_FACULTY) {
+        const key = f.email.toLowerCase();
+        const entry = people.get(key) ?? {
+          email: key,
+          name: f.name,
+          departments: [],
+          campus: campusEdits.get(key) ?? f.campus,
+          suggestedCampus: '',
+          updatedBy: null,
+          updatedAt: null,
+        };
+        if (!entry.departments.includes(f.department)) entry.departments.push(f.department);
+        people.set(key, entry);
+      }
+      return [...people.values()].sort((a, b) => a.name.localeCompare(b.name));
+    },
+
+    async setFacultyCampuses(rows) {
+      let changed = 0;
+      for (const { email, campus } of rows) {
+        const key = email.toLowerCase();
+        if ((campusEdits.get(key) ?? '') === campus) continue;
+        campusEdits.set(key, campus);
+        changed += 1;
+      }
+      return changed;
+    },
+
     async saveFacultyOverride(input: SaveFacultyOverrideInput, actor) {
       const inBaseList = baseFacultyFor(input.department).some((f) =>
         sameEmail(f.email, input.email),
@@ -370,7 +415,7 @@ export function createMockRepo(): BoardRepo {
       return board;
     },
 
-    async confirmSchedule(boardId, actor, dates, time, expectedVersion) {
+    async confirmSchedule(boardId, actor, dates, time, expectedVersion, numberOfDays) {
       const board = mustFind(boardId);
       checkVersion(board, expectedVersion);
       const before = structuredClone(board);
@@ -381,6 +426,7 @@ export function createMockRepo(): BoardRepo {
         isSelected: dates.includes(d.date),
       }));
       board.sessionTime = time;
+      board.numberOfDays = numberOfDays;
       board.version += 1;
 
       record(board, actor, 'confirmSchedule', before);
@@ -397,6 +443,29 @@ export function createMockRepo(): BoardRepo {
       board.version += 1;
 
       record(board, actor, 'requestChanges', before);
+      return board;
+    },
+
+    async markFolderLocked(boardId, actor, lock) {
+      const board = mustFind(boardId);
+      const before = structuredClone(board);
+      board.folderLockedAt = lock ? new Date().toISOString() : null;
+      board.folderLock = lock;
+      board.version += 1;
+      record(board, actor, lock ? 'lockFolder' : 'unlockFolder', before);
+      return board;
+    },
+
+    async auditByActions(actions) {
+      return auditLog.filter((e) => actions.includes(e.action));
+    },
+
+    async updateFolderAccess(boardId, actor, action, patch) {
+      const board = mustFind(boardId);
+      const before = structuredClone(board);
+      Object.assign(board, patch);
+      board.version += 1;
+      record(board, actor, action, before);
       return board;
     },
 
@@ -428,6 +497,67 @@ export function createMockRepo(): BoardRepo {
 
       record(board, actor, 'acknowledgeChanges', before);
       return board;
+    },
+
+    async setBoardDetails(boardId, actor, details, expectedVersion) {
+      const board = mustFind(boardId);
+      checkVersion(board, expectedVersion);
+      if (board.closed) throw new ConflictError(`${board.department} is closed and can no longer be changed.`);
+      const before = structuredClone(board);
+
+      const selectable = effectiveFacultyFor(board.department);
+      board.members = details.facultyEmails.map((email) => {
+        const f = selectable.find((x) => sameEmail(x.email, email));
+        if (!f) throw new ConflictError(`${email} is not in ${board.department}'s faculty list.`);
+        return f;
+      });
+      board.chairperson = { email: details.chairperson.email, name: details.chairperson.name, campus: '', department: board.department };
+      const now = new Date().toISOString();
+      board.status = 'Locked';
+      board.submittedBy = details.chairperson.email;
+      board.submittedAt = board.submittedAt ?? now;
+      board.actionBy = actor.email;
+      board.actionAt = now;
+      board.rejectionReason = null;
+      board.availableDates = details.dates.map((date) => ({ date, isSelected: true }));
+      board.sessionTime = details.time;
+      board.venueCampuses = details.campuses;
+      board.numberOfDays = details.numberOfDays;
+      board.version += 1;
+
+      record(board, actor, 'setBoardDetails', before);
+      return board;
+    },
+
+    async reopenForReconstitution(boardId, actor, expectedVersion) {
+      const board = mustFind(boardId);
+      checkVersion(board, expectedVersion);
+      if (board.closed) throw new ConflictError(`${board.department} is closed and can no longer be reopened.`);
+      const before = structuredClone(board);
+      reopen(board);
+      board.version += 1;
+      record(board, actor, 'reopenBoard', before);
+      return board;
+    },
+
+    async setMembers(boardId, actor, facultyEmails, expectedVersion) {
+      const board = mustFind(boardId);
+      checkVersion(board, expectedVersion);
+      if (board.closed) throw new ConflictError(`${board.department} is closed and can no longer be changed.`);
+      const before = structuredClone(board);
+      const selectable = [...board.members, ...effectiveFacultyFor(board.department)];
+      board.members = facultyEmails.map((email) => {
+        const f = selectable.find((x) => sameEmail(x.email, email));
+        if (!f) throw new ConflictError(`${email} is not in ${board.department}'s faculty list.`);
+        return f;
+      });
+      board.version += 1;
+      record(board, actor, 'setMembers', before);
+      return board;
+    },
+
+    async directorEmails() {
+      return {};
     },
 
     async closeBoard(boardId, actor, expectedVersion) {

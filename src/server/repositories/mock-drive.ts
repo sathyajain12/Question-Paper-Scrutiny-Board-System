@@ -115,5 +115,51 @@ export function createMockDriveRepo(): DriveRepo {
 
       return createZipStream(entries());
     },
+
+    async restrictToView(boardId: string) {
+      const board = FIXTURE_BOARDS.find((b) => b.boardId === boardId);
+      if (!board) throw new Error(`Board not found: ${boardId}`);
+      return {
+        folderId: `mock-${boardId}`,
+        folderName: `${board.programme} — QPSB`,
+        editors: board.members.map((m) => ({ permissionId: `perm-${m.email}`, who: m.email })),
+        changed: board.members.map((m) => m.email),
+        failed: [],
+      };
+    },
+
+    async boardFolder(boardId: string) {
+      return { id: `mock-${boardId}`, name: boardId.toUpperCase() };
+    },
+
+    async restoreEditors(_folderId: string, editors: { permissionId: string; who: string }[]) {
+      return { restored: editors.map((e) => e.who), failed: [] };
+    },
+
+    async removeAccess(boardId: string) {
+      const board = FIXTURE_BOARDS.find((b) => b.boardId === boardId);
+      if (!board) throw new Error(`Board not found: ${boardId}`);
+      return {
+        folderId: `mock-${boardId}`,
+        folderName: `${board.programme} — QPSB`,
+        removed: board.members.map((m) => ({ type: 'user', role: 'writer', emailAddress: m.email, who: m.email })),
+        failed: [],
+      };
+    },
+
+    async restoreAccess(_folderId: string, removed: { who: string }[]) {
+      return { restored: removed.map((p) => p.who), failed: [] };
+    },
+
+    async revokeAccess(boardId: string) {
+      const board = FIXTURE_BOARDS.find((b) => b.boardId === boardId);
+      if (!board) throw new Error(`Board not found: ${boardId}`);
+      // Sample data has no real folder; report what a real one would lose.
+      return {
+        folderName: `${board.programme} — QPSB`,
+        removed: board.members.map((m) => m.email),
+        failed: [],
+      };
+    },
   };
 }

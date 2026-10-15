@@ -38,7 +38,8 @@ support.get('/ws', async (c) => {
     user.role === 'hod'
       ? (await (await getRepo(c.env)).listBoards(user)).map((b) => ({
           boardId: b.boardId,
-          programme: b.programme,
+          // Boards are named by their QPSB name throughout the portal.
+          programme: b.department,
         }))
       : undefined;
 

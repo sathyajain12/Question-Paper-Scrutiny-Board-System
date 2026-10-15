@@ -8,7 +8,10 @@ import { Hono } from 'hono';
 import type { Env } from './env';
 import { errorHandler } from './middleware/error';
 import { requireSession } from './middleware/auth';
-import { usingFixtures } from './repositories';
+import { getRepo, usingFixtures } from './repositories';
+import { runDeadlineReminders } from './notifications/board-notifications';
+import { runFolderAccessSchedule } from './folder-access/schedule';
+import { runDueFinalCopies } from './folder-access/final-copy';
 
 import authRoutes from './routes/auth';
 import meRoutes from './routes/me';
@@ -20,6 +23,9 @@ import downloadRoutes from './routes/downloads';
 import supportRoutes from './routes/support';
 import emailPreviewRoutes from './routes/email-preview';
 import demoAuthRoutes from './routes/demo-auth';
+import accessRoutes from './routes/access';
+import mailRoutes from './routes/mail';
+import blueprintRoutes from './routes/blueprints';
 
 const app = new Hono<Env>();
 
@@ -73,6 +79,9 @@ app.route('/api/faculty', facultyRoutes);
 app.route('/api/checks', checkRoutes);
 app.route('/api/downloads', downloadRoutes);
 app.route('/api/support', supportRoutes);
+app.route('/api/access', accessRoutes);
+app.route('/api/mail', mailRoutes);
+app.route('/api/blueprints', blueprintRoutes);
 
 app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404));
 
@@ -81,7 +90,49 @@ app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404));
 // client-side routes such as /admin by falling back to index.html.
 app.get('*', (c) => c.env.ASSETS.fetch(c.req.raw));
 
-export default app;
+/** 9:00 AM in India — 03:30 UTC. */
+function isNineAmIst(when: Date): boolean {
+  return when.getUTCHours() === 3 && when.getUTCMinutes() === 30;
+}
+
+/**
+ * The Worker: HTTP through Hono, plus the cron in wrangler.jsonc, every 10
+ * minutes: the automatic folder access (folder-access/schedule.ts, off unless
+ * FOLDER_ACCESS_SCHEDULE is "true"), and at 9:00 AM IST the daily deadline
+ * check, which sends nothing unless REMINDERS_ENABLED is "true"
+ * (notifications/board-notifications.ts, runDeadlineReminders).
+ */
+export default {
+  fetch: app.fetch,
+  async scheduled(event: ScheduledController, env: Env['Bindings'], ctx: ExecutionContext) {
+    ctx.waitUntil(
+      (async () => {
+        const repo = await getRepo(env);
+        try {
+          await runFolderAccessSchedule(env, repo, new Date(event.scheduledTime));
+        } catch (error) {
+          console.error('[FolderAccess] Run failed', error);
+        }
+        // Final-submission copies asked for but not finished (a cut-short run).
+        try {
+          const office = { email: 'system@final-copy', name: 'Final copy', role: 'admin' as const, departments: [] };
+          await runDueFinalCopies(env, repo, await repo.listBoards(office));
+        } catch (error) {
+          console.error('[FinalCopy] Run failed', error);
+        }
+        if (!isNineAmIst(new Date(event.scheduledTime))) return;
+        try {
+          await runDeadlineReminders(env, repo);
+        } catch (error) {
+          console.error('[Reminders] Daily check failed', error);
+        }
+      })(),
+    );
+  },
+} satisfies ExportedHandler<Env['Bindings']>;
 
 export { BoardLock } from './durable-objects/board-lock';
 export { SupportChat } from './durable-objects/support-chat';
+export { AccessList } from './durable-objects/access-list';
+export { BoardStore } from './durable-objects/board-store';
+export { FinalCopyJob } from './durable-objects/final-copy-job';

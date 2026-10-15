@@ -23,6 +23,11 @@
 
   "observability": { "enabled": true },
 
+  // Every 10 minutes: the automatic folder access (all access removed once a
+  // board is overdue). The run at 03:30 UTC = 09:00 IST also does the
+  // deadline reminder check.
+  "triggers": { "crons": ["*/10 * * * *"] },
+
   // Catalogue cache + cached service-account access token. See docs/ARCHITECTURE.md §8.
   "kv_namespaces": [
     { "binding": "CACHE", "id": "a0d9dfc778294d68982e07ca79699ea3" }
@@ -32,29 +37,75 @@
   // SUPPORT_CHAT: a single instance for the whole support desk — every HoD and
   // admin socket lands on the same object, which is what makes "is an admin
   // online?" a fact rather than a heartbeat guess.
+  // ACCESS_LIST: a single instance holding who may sign in, and as what —
+  // managed from the Users & Access page. Replaces the Access sheet tab.
   "durable_objects": {
     "bindings": [
       { "name": "BOARD_LOCK", "class_name": "BoardLock" },
-      { "name": "SUPPORT_CHAT", "class_name": "SupportChat" }
+      { "name": "SUPPORT_CHAT", "class_name": "SupportChat" },
+      { "name": "ACCESS_LIST", "class_name": "AccessList" },
+      { "name": "BOARD_STORE", "class_name": "BoardStore" },
+      // One per board: runs its final-submission copy in batches (Free plan).
+      { "name": "FINAL_COPY_JOB", "class_name": "FinalCopyJob" }
     ]
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["BoardLock"] },
-    { "tag": "v2", "new_sqlite_classes": ["SupportChat"] }
+    { "tag": "v2", "new_sqlite_classes": ["SupportChat"] },
+    { "tag": "v3", "new_sqlite_classes": ["AccessList"] },
+    { "tag": "v4", "new_sqlite_classes": ["BoardStore"] },
+    { "tag": "v5", "new_sqlite_classes": ["FinalCopyJob"] }
   ],
 
   "vars": {
     // Where board data comes from: "sheets" (live workbook) or "fixtures"
     // (in-memory sample data). Authentication is ALWAYS real Google OIDC —
     // this flag does not affect sign-in.
-    "DATA_SOURCE": "fixtures",
+    "DATA_SOURCE": "sheets",
     "GOOGLE_WORKSPACE_DOMAIN": "sssihl.edu.in",
-    "SPREADSHEET_ID": "TODO",
-    "DRIVE_ROOT_FOLDER_ID": "TODO",
+
+    // Always administrators, whatever the Users & Access page says — they
+    // cannot be removed or demoted there, so the office can never be locked
+    // out. Everyone else is granted access from that page.
+    "ADMIN_EMAILS": "eddrsmaster@sssihl.edu.in,controller@sssihl.edu.in,dycontroller@sssihl.edu.in",
+    "SPREADSHEET_ID": "1cltPxgIcL0QGSvr5Ogk-8kZ3NaVBmzf_LxW-S3hWNoQ",
+    "DRIVE_ROOT_FOLDER_ID": "1BrgZzi7ymVfFrDCCp_qO-7Rc-9Izz26q",
 
     // Where the support desk emails a HoD's unanswered question. Until this
     // is a real address the notification is logged instead of sent.
-    "SUPPORT_NOTIFY_EMAIL": "TODO_SET_COE_OFFICE_EMAIL",
+    "SUPPORT_NOTIFY_EMAIL": "eddrsmaster@sssihl.edu.in",
+
+    // Notifications are sent from this Gmail account. An admin connects it
+    // once from Users & Access ("Connect Gmail"); until then mail is logged.
+    "MAIL_SENDER": "eddrsmaster@sssihl.edu.in",
+
+    // Daily deadline reminders to HoDs whose post-QPSB files are due today or
+    // overdue (office copied). OFF until set to "true"; while off, the daily
+    // job only logs what it would send. Preview: Admin Portal → Reminders.
+    "REMINDERS_ENABLED": "false",
+
+    // Automatic folder access for scheduled boards: once a board's files are
+    // overdue, everyone but the office loses access to its Drive folder (an
+    // admin can restore it; it is then never removed again automatically).
+    // The 6 PM – 9 AM view-only lock is withdrawn. "false" stops it — what is
+    // already removed stays as it is.
+    "FOLDER_ACCESS_SCHEDULE": "true",
+
+    // "Access revoked" email when a board's folder access is removed for being
+    // overdue — the HoD is told to contact the CoE, members only that access
+    // is revoked; office copied. "false" turns it off; while off, the portal
+    // only logs who it would have emailed.
+    "REVOKE_EMAIL_ENABLED": "true",
+
+    // The office's Drive folder that each board's "5) Final Submission - Folder
+    // for online QPSB" folder is copied into when the HoD submits — copied as
+    // MAIL_SENDER, so the admin owns every copy. Folder ID or URL; empty = off.
+    "FINAL_COPY_FOLDER_ID": "1p6y2aztUmbuWb643DeFHOKIPiC4_xSuT",
+
+    // The Blueprint folder the File Checker reads (each course's spreadsheet,
+    // "qpsbCompletion" = "Complete"), as the old portal did. Share it with the
+    // portal's service account as Viewer. Folder ID or URL; empty = column off.
+    "BLUEPRINT_FOLDER_ID": "1_NDDpbsjearfZaJXnCkNWH3cfI0MvMZH",
 
     // Board notifications to the office. Comma-separated: the first address
     // is written to, the rest are copied — the same three the Apps Script
@@ -62,11 +113,11 @@
     "ADMIN_NOTIFY_EMAILS": "eddrsmaster@sssihl.edu.in,controller@sssihl.edu.in,dycontroller@sssihl.edu.in",
 
     // Base URL for the "open the portal" links in emails.
-    "PORTAL_URL": "TODO_SET_PORTAL_URL",
+    "PORTAL_URL": "https://qpsb-portal.sssihl.workers.dev",
 
     // Appended to email subjects, e.g. "April 2026". Blank is fine — the
     // subject simply omits it.
-    "EXAM_PERIOD": ""
+    "EXAM_PERIOD": "November 2026"
   }
 
   // Secrets (never here — use `wrangler secret put NAME`):

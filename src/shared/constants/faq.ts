@@ -60,8 +60,8 @@ export const FAQ_ENTRIES: FaqEntry[] = [
     category: 'Board Constitution',
     question: 'How many faculty members do I need to nominate?',
     answer:
-      '2 or 3 senior faculty members per academic programme, from the Faculty Members list. You are automatically the Chairperson and are not selected or counted toward this limit.',
-    keywords: ['members', 'nominate', 'select', 'how many', '2 or 3', 'board size'],
+      'At least 1 senior faculty member per academic programme, from the Faculty Members list — there is no upper limit. You are automatically the Chairperson and are not selected or counted.',
+    keywords: ['members', 'nominate', 'select', 'how many', 'at least 1', 'board size'],
   },
   {
     id: 'checkbox-greyed-out',

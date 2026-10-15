@@ -13,6 +13,7 @@ import type { SupportCategory, SupportConversation } from '@shared/types';
 import { SUPPORT_CATEGORIES } from '@shared/constants/support';
 import { formatChatTime } from '@/lib/format';
 import { useSupport } from '@/lib/support';
+import { NewMessageToHod } from '@/components/support/NewMessageToHod';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/states';
 import { TypingIndicator } from '@/components/ui/TypingIndicator';
@@ -44,6 +45,20 @@ export default function SupportDeskPage() {
   const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
   /** Which thread is being resolved, and so asking for its category. */
   const [resolving, setResolving] = useState<string | null>(null);
+  /** A HoD the admin just started a thread with — opened once it arrives. */
+  const [startedWith, setStartedWith] = useState<{ email: string; at: string } | null>(null);
+
+  useEffect(() => {
+    if (!startedWith) return;
+    const created = conversations.find(
+      (c) => c.hodEmail.toLowerCase() === startedWith.email && c.createdAt >= startedWith.at,
+    );
+    if (created) {
+      setFilter('all');
+      setSelectedId(created.conversationId);
+      setStartedWith(null);
+    }
+  }, [conversations, startedWith]);
 
   const visible = useMemo(
     () =>
@@ -82,7 +97,8 @@ export default function SupportDeskPage() {
         <div>
           <h2 className="text-lg font-bold text-brand-600">Support Desk</h2>
           <p className="mt-1 text-sm text-slate-500">
-            Questions from Heads of Departments that the FAQ could not answer.
+            Questions from Heads of Departments that the FAQ could not answer —
+            or start a conversation with any HoD.
           </p>
         </div>
 
@@ -115,6 +131,17 @@ export default function SupportDeskPage() {
           {error}
         </p>
       )}
+
+      <div className="mt-5">
+        <NewMessageToHod
+          disabled={status !== 'online'}
+          onSend={(text, hod) => {
+            // A second's slack so a clock skew can't hide the new thread.
+            setStartedWith({ email: hod.email, at: new Date(Date.now() - 60_000).toISOString() });
+            send(text, undefined, undefined, hod);
+          }}
+        />
+      </div>
 
       <div className="mt-5 flex gap-2">
         {(['open', 'all'] as const).map((f) => (

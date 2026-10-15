@@ -41,6 +41,7 @@ import type {
 } from '@shared/types';
 import type { Env } from '../env';
 import { sendEmail } from '../notifications/mailer';
+import * as templates from '../notifications/templates';
 
 /**
  * Identity is passed from the Worker, which has already run `requireSession`.
@@ -334,7 +335,15 @@ export class SupportChat implements DurableObject {
 
     switch (frame.type) {
       case 'send':
-        await this.handleSend(ws, user, frame.conversationId, frame.text, frame.image);
+        await this.handleSend(
+          ws,
+          user,
+          frame.conversationId,
+          frame.text,
+          frame.image,
+          // Only an administrator may address a HoD directly.
+          user.role === 'admin' ? frame.toHod : undefined,
+        );
         return;
       case 'image':
         await this.handleImage(ws, frame.imageId);
@@ -478,6 +487,7 @@ export class SupportChat implements DurableObject {
     requestedId: string | undefined,
     text: string,
     image?: { dataUrl: string; width: number; height: number },
+    toHod?: { email: string; name: string; departments: string[] },
   ): Promise<void> {
     let conversation: SupportConversation;
 
@@ -489,10 +499,18 @@ export class SupportChat implements DurableObject {
       }
       conversation = existing;
     } else if (user.role === 'admin') {
-      // An admin always replies into an existing thread; they have no way to
-      // open one, because a thread belongs to the HoD who raised it.
-      this.send(ws, { type: 'error', message: 'No conversation selected.' });
-      return;
+      // An admin starts a thread by naming the HoD it is with; the thread
+      // still belongs to that HoD, exactly as if they had opened it.
+      if (!toHod) {
+        this.send(ws, { type: 'error', message: 'Choose a HoD to message.' });
+        return;
+      }
+      const subject = (text || 'Image').slice(0, MAX_SUBJECT_LENGTH);
+      conversation = this.newConversation(
+        { email: toHod.email, name: toHod.name, role: 'hod', departments: toHod.departments },
+        await this.nextReference(),
+        subject,
+      );
     } else {
       // A HoD writing with no thread named is starting a new one. The opening
       // line becomes the subject, so a thread gets a title without anyone
@@ -582,6 +600,43 @@ export class SupportChat implements DurableObject {
     // The alarm may need to fire sooner than the liveness sweep would, or at
     // all — an unanswered thread must still be chased with nobody connected.
     await this.scheduleNextAlarm();
+
+    // The office wrote to a HoD: email them the message with a Reply button
+    // that opens this conversation in their help chat. Sent in the
+    // background — the chat must not wait on the mail provider.
+    if (user.role === 'admin') {
+      this.state.waitUntil(this.emailHodAboutMessage(conversation, message));
+    }
+  }
+
+  private async emailHodAboutMessage(
+    conversation: SupportConversation,
+    message: SupportMessage,
+  ): Promise<void> {
+    try {
+      const base = (this.env.PORTAL_URL ?? '').trim().replace(/\/+$/, '');
+      const replyUrl =
+        base && !base.startsWith('TODO')
+          ? `${base}/constitution?chat=${encodeURIComponent(conversation.conversationId)}`
+          : null;
+      const rendered = templates.supportMessageToHod({
+        hodName: conversation.hodName,
+        adminName: message.authorName,
+        text: message.text,
+        hasImage: Boolean(message.image),
+        reference: conversation.reference,
+        subject: conversation.subject,
+        replyUrl,
+      });
+      await sendEmail(this.env, {
+        to: conversation.hodEmail,
+        subject: rendered.subject,
+        text: rendered.text,
+        html: rendered.html,
+      });
+    } catch (error) {
+      console.error('[Support] Emailing the HoD failed', error);
+    }
   }
 
   private async handleImage(ws: WebSocket, imageId: string): Promise<void> {

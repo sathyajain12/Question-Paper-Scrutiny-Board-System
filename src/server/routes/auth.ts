@@ -12,7 +12,9 @@ import { Hono } from 'hono';
 import type { Context } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import type { Env } from '../env';
-import { getRepo } from '../repositories';
+import { findAccess } from '../access';
+import { MAIL_STATE_COOKIE, completeMailConnection } from './mail';
+import { toSessionUser } from '../access/resolve';
 import {
   buildAuthorizationUrl,
   codeChallengeFor,
@@ -106,6 +108,12 @@ auth.get('/login', async (c) => {
 });
 
 auth.get('/callback', async (c) => {
+  // The Gmail connection comes back through this same registered redirect
+  // URI; its own state cookie tells the two flows apart.
+  if (getCookie(c, MAIL_STATE_COOKIE)) {
+    return c.redirect(await completeMailConnection(c));
+  }
+
   const secure = isSecure(c.req.url);
   const expectedState = getCookie(c, STATE_COOKIE);
   const verifier = getCookie(c, VERIFIER_COOKIE);
@@ -159,11 +167,10 @@ auth.get('/callback', async (c) => {
     );
   }
 
-  // Authenticated by Google, but authority comes from the Access tab.
-  const repo = await getRepo(c.env);
-  const user = await repo.findUserAccess(identity.email);
+  // Authenticated by Google, but authority comes from the access list.
+  const entry = await findAccess(c.env, identity.email);
 
-  if (!user) {
+  if (!entry) {
     return loginFailed(
       c,
       `${identity.email} is not on the QPSB access list. Ask the Controller of Examinations to add you.`,
@@ -171,10 +178,11 @@ auth.get('/callback', async (c) => {
     );
   }
 
+  const user = toSessionUser(entry);
   const token = await issueSessionToken(
-    // Google's profile name is fresher than the sheet's; the sheet decides
-    // everything that grants authority.
-    { ...user, name: identity.name || user.name },
+    // The name typed on Users & Access wins; the Google profile name is only
+    // for the configured admins, who have no row there to type one into.
+    { ...user, name: entry.name || identity.name || user.name },
     c.env.SESSION_SIGNING_KEY,
   );
 

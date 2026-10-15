@@ -64,6 +64,38 @@ export interface FacultyAuditRow {
   reason: string | null;
 }
 
+// ── Access list ──────────────────────────────────────────────────────
+// Who may sign in, and as what. Managed from the Users & Access page and
+// stored in the AccessList Durable Object — not in the workbook.
+
+export interface AccessEntry {
+  /** Lower-cased — the identity of the grant. */
+  email: string;
+  /** Blank when the admin did not type one; the Google name is used then. */
+  name: string;
+  role: Role;
+  departments: string[];
+  /**
+   * Set in configuration (ADMIN_EMAILS) rather than on the page. These can't
+   * be edited or removed from the UI, which is what guarantees someone can
+   * always sign in to manage everyone else.
+   */
+  builtIn: boolean;
+  addedBy: string | null;
+  addedAt: string | null;
+  updatedBy: string | null;
+  updatedAt: string | null;
+}
+
+export interface AccessLogRow {
+  at: string;
+  actorEmail: string;
+  change: 'added' | 'changed' | 'removed';
+  email: string;
+  before: { role: Role; departments: string[] } | null;
+  after: { role: Role; departments: string[] } | null;
+}
+
 /** A board this faculty member currently appears on as a nominated member. */
 export interface ActiveNomination {
   boardId: string;
@@ -73,6 +105,13 @@ export interface ActiveNomination {
 
 export interface Course {
   courseCode: string;
+  /**
+   * Other codes that share this question paper (the workbook's `Common CC`
+   * column), e.g. UECO-701 is set jointly with UMEC-701 and PECO-301. Shown
+   * with the code as "UECO-701 / UMEC-701 / PECO-301". Optional so older
+   * cached catalogues and the fixtures still type-check.
+   */
+  commonCodes?: string[];
   courseTitle: string;
   semester: string;
   driveFolderId: string;
@@ -114,6 +153,37 @@ export interface BoardSummary {
   filesCompleteAt: string | null;
   /** Set once the admin closes the board after the session. Irreversible. */
   closed: boolean;
+  /**
+   * How many days the board has — 1, 2 or 3 — chosen by the HoD with the
+   * date and time (or by the office in "Set board details"). The files are
+   * due by the end of the last of those days, counted from the session start
+   * (see domain/board-overdue.ts), and it is printed as "No. of days" on the
+   * appointment letter. Null on boards scheduled before it existed, which
+   * fall back to the number of dates picked.
+   */
+  numberOfDays?: number | null;
+  /**
+   * When an admin locked the board's Drive folder to view-only ("Lock
+   * folder"), or null. Editors became viewers; nobody lost access.
+   */
+  folderLockedAt?: string | null;
+  /**
+   * When the portal removed everyone's access to the folder because the files
+   * were overdue, or null. Cleared when an admin restores it.
+   */
+  accessRemovedAt?: string | null;
+  /**
+   * When an admin gave back access the overdue rule removed. While set, the
+   * portal does not remove it again on its own.
+   */
+  accessRestoredAt?: string | null;
+  /** The folder is view-only for the night (6 PM – 9 AM), set by the portal. */
+  nightLocked?: boolean;
+  /**
+   * The copy of the board's "5) Final Submission" folder into the office's
+   * folder, made when the HoD submits. Null until the first submission.
+   */
+  finalCopy?: FinalCopy | null;
   /** Optimistic-concurrency token — echo back on every mutation. See §7. */
   version: number;
 }
@@ -124,6 +194,77 @@ export interface BoardDetail extends BoardSummary {
   actionBy: string | null;
   actionAt: string | null;
   rejectionReason: string | null;
+  /**
+   * Campus(es) whose Director is copied on the appointment letter, chosen by
+   * the office in "Set board details". Empty means: use the members' campuses.
+   */
+  venueCampuses?: string[];
+  /**
+   * While the folder is locked: which folder, and exactly whose edit access
+   * the lock turned into view — unlocking restores those, and nobody else.
+   */
+  folderLock?: FolderLock | null;
+  /** The nightly view-only lock — what 9 AM restores. Separate from the admin's. */
+  nightLock?: FolderLock | null;
+  /** While access is removed for being overdue: exactly what was removed. */
+  accessRemoval?: AccessRemoval | null;
+}
+
+export interface FolderLock {
+  folderId: string;
+  editors: { permissionId: string; who: string }[];
+}
+
+/** Where the final-submission copy of a board stands. */
+export interface FinalCopy {
+  status: 'pending' | 'running' | 'done' | 'failed';
+  /** When it was asked for (the HoD's submission, or an admin's "Copy again"). */
+  requestedAt: string;
+  /** When the current attempt started — a stale "running" is retried. */
+  startedAt?: string | null;
+  doneAt?: string | null;
+  /** The board's folder inside the office's folder, once copied. */
+  folderId?: string | null;
+  files?: number;
+  folders?: number;
+  error?: string | null;
+}
+
+/** A closed board with what closing did — for the De-shared Boards page. */
+export interface ClosedBoardRecord {
+  board: BoardSummary;
+  closedAt: string | null;
+  closedBy: string | null;
+  /** The latest de-share of its folder, or null if none is recorded. */
+  deshare: {
+    at: string;
+    folderName: string;
+    removed: string[];
+    failed: { who: string; reason: string }[];
+  } | null;
+  /**
+   * The acknowledgement emails. `sent` is null for boards closed before the
+   * portal recorded each recipient — it then only knows they were triggered.
+   */
+  emails: {
+    at: string;
+    sent: { email: string; name: string }[] | null;
+    failed: { email: string; reason: string }[];
+  } | null;
+}
+
+/** One sharing entry the portal removed, with enough to create it again. */
+export interface RemovedPermission {
+  type: string;
+  role: string;
+  emailAddress?: string;
+  domain?: string;
+  who: string;
+}
+
+export interface AccessRemoval {
+  folderId: string;
+  removed: RemovedPermission[];
 }
 
 export interface DashboardCounts {
@@ -293,6 +434,12 @@ export interface CourseCheckRow {
   /** Keyed by the folder keys in shared/constants/folder-spec.ts */
   folders: Record<string, FolderCheck>;
 }
+
+/**
+ * A course's blueprint, as the old portal read it: the "qpsbCompletion" cell
+ * of its spreadsheet in the Blueprint folder (server/blueprints/status.ts).
+ */
+export type BlueprintStatus = 'completed' | 'not_completed' | 'not_found' | 'error';
 
 export interface CheckResult {
   boardId: string;

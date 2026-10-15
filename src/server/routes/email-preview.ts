@@ -59,7 +59,6 @@ const SAMPLE_BOARD: BoardDetail = {
 const PORTAL = 'https://qpsb.sssihl.edu.in';
 const PERIOD = 'April 2026';
 const OFFICE = 'eddrsmaster@sssihl.edu.in';
-const OFFICE_CC = ['controller@sssihl.edu.in', 'dycontroller@sssihl.edu.in'];
 
 const SELECTED = SAMPLE_BOARD.availableDates
   .filter((d) => d.isSelected)
@@ -167,7 +166,20 @@ const ENTRIES: PreviewEntry[] = [
     label: 'Board closed — destruction acknowledgement',
     audience: 'Chairperson and each member, sent individually',
     render: () =>
-      templates.boardClosed(SAMPLE_BOARD, 'Dr. R. Krishnan', OFFICE, OFFICE_CC, PERIOD),
+      templates.boardClosed(SAMPLE_BOARD, 'Dr. R. Krishnan', OFFICE, [], PERIOD),
+  },
+  {
+    slug: 'access-revoked-hod',
+    label: 'Access revoked (overdue) — HoD',
+    audience: 'HoD / chairperson, office copied',
+    render: () =>
+      templates.accessRevokedHod(SAMPLE_BOARD, 'Dr. R. Krishnan', 'Thu, 1 Oct 2026, 12:30 pm', PERIOD),
+  },
+  {
+    slug: 'access-revoked-members',
+    label: 'Access revoked (overdue) — members',
+    audience: 'All members on one email, office copied',
+    render: () => templates.accessRevokedMembers(SAMPLE_BOARD, 'Thu, 1 Oct 2026, 12:30 pm', PERIOD),
   },
 ];
 

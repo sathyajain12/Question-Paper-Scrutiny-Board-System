@@ -5,6 +5,8 @@ export const queryKeys = {
   me: ['me'] as const,
   boards: ['boards'] as const,
   board: (boardId: string) => ['boards', boardId] as const,
+  // Under 'boards', so anything that refreshes the boards refreshes this too.
+  closedBoards: ['boards', '_closed'] as const,
   faculty: {
     departments: ['faculty', 'departments'] as const,
     overrides: (department: string) =>
@@ -12,6 +14,11 @@ export const queryKeys = {
     campus: (name: string, email: string) =>
       ['faculty', 'campus', name, email] as const,
     audit: (department: string) => ['faculty', 'audit', department] as const,
+    campuses: ['faculty', 'campuses'] as const,
+  },
+  access: {
+    list: ['access'] as const,
+    history: ['access', 'history'] as const,
   },
   check: (boardId: string, type: CheckType) => ['check', boardId, type] as const,
   catalog: {
