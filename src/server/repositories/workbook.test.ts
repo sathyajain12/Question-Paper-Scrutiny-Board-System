@@ -170,3 +170,26 @@ describe('normaliseCampus', () => {
     expect(normaliseCampus('')).toBeNull();
   });
 });
+
+describe('parseCatalog — board column chosen per session', () => {
+  // November's workbook after the cycle: QPSB says COE_Files everywhere and
+  // the real board names moved to QPSB_OLD.
+  const header = [...HEADER, 'QPSB_OLD'];
+  const moved = (code: string, courseCode: string) => [
+    ...row({ QPSB: 'COE_Files', 'Course Code (CC)': courseCode }),
+    code,
+  ];
+  const sheet = [header, moved('DUG-QPSB-ECON', 'UECO-701'), moved('DUG-QPSB-ELL', 'UELL-101')];
+
+  it('reads QPSB by default', () => {
+    expect(parseCatalog(sheet).boards.map((b) => b.department)).toEqual(['COE_Files']);
+  });
+
+  it('reads the named column instead, whatever its spacing or case', () => {
+    expect(parseCatalog(sheet, 'QPSB_OLD').boards.map((b) => b.department)).toEqual([
+      'DUG-QPSB-ECON',
+      'DUG-QPSB-ELL',
+    ]);
+    expect(parseCatalog(sheet, 'qpsb old').boards).toHaveLength(2);
+  });
+});

@@ -20,7 +20,7 @@
  */
 import type { Course, FacultyMember } from '@shared/types';
 import { parseCommonCodes } from '@shared/domain/course';
-import { readTab, type SheetRows } from '../google/sheets-client';
+import { normaliseKey, readTab, type SheetRows } from '../google/sheets-client';
 
 export const WORKBOOK_TABS = {
   courses: 'Sheet1',
@@ -127,8 +127,13 @@ export function mergeCommonCourses(courses: Course[]): Course[] {
   return merged;
 }
 
-export function parseCatalog(sheet1: SheetRows): Catalog {
+/**
+ * `qpsbColumn` is the Sheet1 column naming each course's board — "QPSB"
+ * unless the exam session says otherwise (November's moved to QPSB_OLD).
+ */
+export function parseCatalog(sheet1: SheetRows, qpsbColumn = 'QPSB'): Catalog {
   const tab = readTab(sheet1);
+  const boardKey = normaliseKey(qpsbColumn) || 'qpsb';
 
   const byCode = new Map<
     string,
@@ -137,7 +142,7 @@ export function parseCatalog(sheet1: SheetRows): Catalog {
   const examiners = new Map<string, Map<string, FacultyMember>>();
 
   for (const row of tab.rows) {
-    const code = (row.qpsb ?? '').trim();
+    const code = (row[boardKey] ?? '').trim();
     if (!code) continue;
 
     // Examiners count whatever the course type: a setter for a practical is

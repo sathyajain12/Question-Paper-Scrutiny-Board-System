@@ -144,3 +144,18 @@ describe('setBoardDetails', () => {
     expect(setBoardDetailsSchema.safeParse({ ...ok, numberOfDays: undefined }).success).toBe(false);
   });
 });
+
+describe('sample data per exam session', () => {
+  it('keeps each session’s boards apart, as the live store does', async () => {
+    resetMockData();
+    const nov = createMockRepo('nov');
+    const dec = createMockRepo('dec');
+    const submitted = FIXTURE_BOARDS.find((b) => b.status === 'Submitted')!;
+    const coe: SessionUser = { email: 'coe@sssihl.edu.in', name: 'CoE', role: 'admin', departments: [] };
+
+    await nov.approve(submitted.boardId, coe, submitted.version);
+
+    expect((await nov.getBoard(submitted.boardId))?.status).toBe('Approved');
+    expect((await dec.getBoard(submitted.boardId))?.status).toBe('Submitted');
+  });
+});

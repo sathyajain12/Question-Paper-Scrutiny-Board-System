@@ -54,7 +54,9 @@ export const CATALOG_TTL_SECONDS = 5 * 60;
 // fields is not served for the rest of its TTL. v2: courses carry commonCodes.
 // Keyed by spreadsheet too, so pointing SPREADSHEET_ID at a new workbook is
 // picked up at once rather than after the old copy expires.
-const catalogCacheKey = (spreadsheetId: string) => `workbook:catalog:v2:${spreadsheetId}`;
+// The board column too, since a session can name a different one (QPSB_OLD).
+const catalogCacheKey = (spreadsheetId: string, qpsbColumn: string) =>
+  `workbook:catalog:v2:${spreadsheetId}:${qpsbColumn}`;
 
 const OVERRIDE_ACTIONS = ['saveFacultyOverride', 'deleteFacultyOverride'];
 
@@ -111,17 +113,22 @@ export function createSheetsRepo(
   accessToken: string,
 ): BoardRepo {
   const store = env.BOARD_STORE.get(env.BOARD_STORE.idFromName(BOARD_STORE_ID));
+  // Every board, override and audit row is filed under the request's exam
+  // session (server/sessions). Without one there is nothing to read.
+  const sessionId = env.QPSB_SESSION_ID ?? '';
+  if (!sessionId) throw new Error('No exam session is selected.');
+  const qpsbColumn = env.QPSB_COLUMN?.trim() || 'QPSB';
   let catalogPromise: Promise<Catalog> | null = null;
 
   /** One workbook read per request at most, and one per TTL across requests. */
   function catalog(): Promise<Catalog> {
     catalogPromise ??= (async () => {
-      const cached = await env.CACHE.get<Catalog>(catalogCacheKey(env.SPREADSHEET_ID), 'json');
+      const cached = await env.CACHE.get<Catalog>(catalogCacheKey(env.SPREADSHEET_ID, qpsbColumn), 'json');
       if (cached) return cached;
 
       const ranges = await batchGet(env.SPREADSHEET_ID, accessToken, [WORKBOOK_TABS.courses]);
-      const parsed = parseCatalog(ranges[WORKBOOK_TABS.courses] ?? []);
-      await env.CACHE.put(catalogCacheKey(env.SPREADSHEET_ID), JSON.stringify(parsed), {
+      const parsed = parseCatalog(ranges[WORKBOOK_TABS.courses] ?? [], qpsbColumn);
+      await env.CACHE.put(catalogCacheKey(env.SPREADSHEET_ID, qpsbColumn), JSON.stringify(parsed), {
         expirationTtl: CATALOG_TTL_SECONDS,
       });
       return parsed;
@@ -135,7 +142,7 @@ export function createSheetsRepo(
    * needed. After that the store refuses to seed again.
    */
   async function ensureOverridesSeeded(): Promise<void> {
-    if (await store.overridesSeeded()) return;
+    if (await store.overridesSeeded(sessionId)) return;
 
     let rows: FacultyOverride[] = [];
     try {
@@ -153,7 +160,7 @@ export function createSheetsRepo(
       // No such tab is a normal state for a new cycle's workbook.
       console.warn('[Sheets] Faculty_Overrides not read:', error);
     }
-    await store.seedOverrides(rows);
+    await store.seedOverrides(sessionId, rows);
   }
 
   async function campusByEmail(): Promise<Map<string, string>> {
@@ -172,7 +179,7 @@ export function createSheetsRepo(
 
   async function overridesFor(department: string): Promise<FacultyOverride[]> {
     await ensureOverridesSeeded();
-    return (await store.overrides()).filter((o) => o.department === department);
+    return (await store.overrides(sessionId)).filter((o) => o.department === department);
   }
 
   async function effectiveFacultyFor(department: string): Promise<FacultyMember[]> {
@@ -195,7 +202,7 @@ export function createSheetsRepo(
   }
 
   async function allBoards(): Promise<BoardDetail[]> {
-    const [cat, states] = await Promise.all([catalog(), store.boardStates()]);
+    const [cat, states] = await Promise.all([catalog(), store.boardStates(sessionId)]);
     return cat.boards.map((b) => compose(b, states[b.boardId] ?? initialBoardState()));
   }
 
@@ -209,7 +216,7 @@ export function createSheetsRepo(
     const cat = await catalog();
     const entry = cat.boards.find((b) => b.boardId === boardId);
     if (!entry) throw new Error(`Board not found: ${boardId}`);
-    return compose(entry, await store.boardState(boardId));
+    return compose(entry, await store.boardState(sessionId, boardId));
   }
 
   /**
@@ -235,7 +242,7 @@ export function createSheetsRepo(
     await change(board);
     board.version = loadedVersion + 1;
 
-    const committed = await store.commitBoard(boardId, loadedVersion, stateOf(board), {
+    const committed = await store.commitBoard(sessionId, boardId, loadedVersion, stateOf(board), {
       timestamp: new Date().toISOString(),
       actorEmail: actor.email,
       action,
@@ -257,7 +264,7 @@ export function createSheetsRepo(
     try {
       const [boards, audit] = await Promise.all([
         allBoards(),
-        store.auditByActions(['confirmSchedule', 'setBoardDetails']),
+        store.auditByActions(['confirmSchedule', 'setBoardDetails'], sessionId),
       ]);
 
       // Board folders by QPSB name, for the folder columns.
@@ -342,7 +349,7 @@ export function createSheetsRepo(
 
     async listDepartments() {
       await ensureOverridesSeeded();
-      const [cat, overrides] = await Promise.all([catalog(), store.overrides()]);
+      const [cat, overrides] = await Promise.all([catalog(), store.overrides(sessionId)]);
       return [
         ...new Set([
           ...cat.boards.map((b) => b.department),
@@ -356,7 +363,7 @@ export function createSheetsRepo(
       const [cat, campuses, overrides] = await Promise.all([
         catalog(),
         campusByEmail(),
-        store.overrides(),
+        store.overrides(sessionId),
       ]);
 
       const wanted = name?.trim().toLowerCase();
@@ -387,7 +394,7 @@ export function createSheetsRepo(
 
     async listFacultyAuditLog(department): Promise<FacultyAuditRow[]> {
       const rows: FacultyAuditRow[] = [];
-      for (const entry of await store.auditByActions(OVERRIDE_ACTIONS)) {
+      for (const entry of await store.auditByActions(OVERRIDE_ACTIONS, sessionId)) {
         const json = entry.action === 'saveFacultyOverride' ? entry.afterJson : entry.beforeJson;
         const override = JSON.parse(json) as FacultyOverride | null;
         if (!override || override.department !== department) continue;
@@ -410,7 +417,7 @@ export function createSheetsRepo(
       const [cat, campuses, overrides] = await Promise.all([
         catalog(),
         store.campuses(),
-        store.overrides(),
+        store.overrides(sessionId),
       ]);
 
       const people = new Map<string, FacultyDirectoryEntry>();
@@ -470,7 +477,7 @@ export function createSheetsRepo(
         createdAt: new Date().toISOString(),
       };
 
-      await store.putOverride(saved, {
+      await store.putOverride(sessionId, saved, {
         timestamp: saved.createdAt,
         actorEmail: actor.email,
         action: 'saveFacultyOverride',
@@ -483,7 +490,7 @@ export function createSheetsRepo(
 
     async deleteFacultyOverride(department, email, actor) {
       await ensureOverridesSeeded();
-      await store.deleteOverride(department, email.toLowerCase(), {
+      await store.deleteOverride(sessionId, department, email.toLowerCase(), {
         timestamp: new Date().toISOString(),
         actorEmail: actor.email,
         action: 'deleteFacultyOverride',
@@ -573,7 +580,7 @@ export function createSheetsRepo(
     },
 
     async auditByActions(actions) {
-      return store.auditByActions(actions);
+      return store.auditByActions(actions, sessionId);
     },
 
     // Not copied to QPSB_Folder (nothing there shows access), so no sheet sync
@@ -690,7 +697,7 @@ export function createSheetsRepo(
     },
 
     async appendAuditLog(entry: AuditEntry) {
-      await store.appendAudit(entry);
+      await store.appendAudit(entry, sessionId);
     },
   };
 }

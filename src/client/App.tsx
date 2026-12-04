@@ -19,6 +19,7 @@ import OverduePage from './routes/overdue';
 import DesharedPage from './routes/deshared';
 import SchedulePage from './routes/schedule';
 import BlueprintsPage from './routes/blueprints';
+import SessionsPage from './routes/sessions';
 
 export default function App() {
   return (
@@ -111,6 +112,15 @@ export default function App() {
           element={
             <RequireRole roles={['admin']}>
               <AccessPage />
+            </RequireRole>
+          }
+        />
+
+        <Route
+          path="sessions"
+          element={
+            <RequireRole roles={['admin']}>
+              <SessionsPage />
             </RequireRole>
           }
         />

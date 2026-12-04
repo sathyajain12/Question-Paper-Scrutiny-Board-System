@@ -447,3 +447,49 @@ export interface CheckResult {
   folderUrl: string;
   rows: CourseCheckRow[];
 }
+
+/**
+ * One QPSB exam session — e.g. "November 2026 ESE" or "December 2026
+ * Supplementary". Each has its own course workbook and Drive folders, and the
+ * portal keeps each session's board progress and faculty overrides apart, so
+ * a QPSB code reused from one session to the next starts afresh.
+ *
+ * Administrators (and viewers) can open any session; HoDs only ever see the
+ * current one. Managed on the Exam Sessions page (server/sessions).
+ */
+export interface ExamSession {
+  /** Stable slug, e.g. "dec-2026-supplementary". Never changes once made. */
+  id: string;
+  /** What people see, e.g. "December 2026 Supplementary". */
+  name: string;
+  /** Appended to email subjects, e.g. "December 2026". Blank drops it. */
+  examPeriod: string;
+  /** The session's course workbook (Course_Master-…). */
+  spreadsheetId: string;
+  /** Drive folder holding the session's board folders. */
+  driveRootFolderId: string;
+  /** Office folder that final-submission copies go into. Blank: no copy. */
+  finalCopyFolderId: string;
+  /** Folder of blueprint spreadsheets. Blank: no Blueprint column. */
+  blueprintFolderId: string;
+  /** Sheet1 column naming each course's board. Usually "QPSB". */
+  qpsbColumn: string;
+  /**
+   * Closed for good: still viewable by admins, but the 10-minute folder-access
+   * check, final copies and reminders no longer run for it.
+   */
+  archived: boolean;
+  createdAt: string;
+  createdBy: string;
+  updatedAt: string | null;
+  updatedBy: string | null;
+}
+
+export interface SessionsResponse {
+  /** Admins and viewers: every session, newest first. HoDs: the current one only. */
+  sessions: ExamSession[];
+  /** The session HoDs see, or null before any session exists. */
+  currentId: string | null;
+  /** The session this request was answered from. */
+  activeId: string | null;
+}

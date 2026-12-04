@@ -5,6 +5,7 @@ import { courseCodeLabel } from '@shared/domain/course';
 import { filesDueDate } from '@shared/domain/board-overdue';
 import { formatDateLong } from '@/lib/format';
 import { useBoard } from '@/lib/hooks';
+import { sessionParam } from '@/lib/api';
 import { DRAWER_MS, prefersReducedMotion } from '@/lib/motion';
 import { StatusBadge } from '../ui/StatusBadge';
 import { ErrorState, LoadingState } from '../ui/states';
@@ -218,7 +219,7 @@ export function BoardDrawer({
                   does natively.
                 */
                 <a
-                  href={`/api/downloads/qpsb?boardId=${encodeURIComponent(board.boardId)}`}
+                  href={`/api/downloads/qpsb?boardId=${encodeURIComponent(board.boardId)}${sessionParam()}`}
                   className="inline-flex items-center gap-2 rounded-md bg-brand-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-brand-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
                 >
                   <Download className="h-4 w-4" aria-hidden="true" />

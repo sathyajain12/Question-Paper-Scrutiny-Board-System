@@ -34,22 +34,53 @@ import type {
   SaveFacultyOverrideInput,
 } from './types';
 
-// Deep clone so mutations don't leak back into the fixture module.
-let boards: BoardDetail[] = structuredClone(FIXTURE_BOARDS);
-let facultyOverrides: FacultyOverride[] = structuredClone(
-  FIXTURE_FACULTY_OVERRIDES,
-);
-const auditLog: AuditEntry[] = [];
+/** The session a repo serves when none is named (tests, the old single-session shape). */
+export const MOCK_DEFAULT_SESSION = 'default';
+
+/**
+ * Each exam session gets its own copy of the fixtures, as the live store keeps
+ * each session's boards and overrides apart. Campuses are shared, as live.
+ */
+interface MockSessionData {
+  boards: BoardDetail[];
+  facultyOverrides: FacultyOverride[];
+  auditLog: AuditEntry[];
+}
+
+const mockSessions = new Map<string, MockSessionData>();
+
+// The selected session's data. Every repo method selects its session first
+// (createMockRepo); no method awaits, so nothing interleaves in between.
+let boards: BoardDetail[] = [];
+let facultyOverrides: FacultyOverride[] = [];
+let auditLog: AuditEntry[] = [];
 /** Campus edits made on the campus page, over the fixtures' own campuses. */
 const campusEdits = new Map<string, string>();
 
+function selectSession(sessionId: string): void {
+  let data = mockSessions.get(sessionId);
+  if (!data) {
+    // Deep clone so mutations don't leak back into the fixture module.
+    data = {
+      boards: structuredClone(FIXTURE_BOARDS),
+      facultyOverrides: structuredClone(FIXTURE_FACULTY_OVERRIDES),
+      auditLog: [],
+    };
+    mockSessions.set(sessionId, data);
+  }
+  boards = data.boards;
+  facultyOverrides = data.facultyOverrides;
+  auditLog = data.auditLog;
+}
+
 /** Test hook — restores fixtures between runs. */
 export function resetMockData(): void {
-  boards = structuredClone(FIXTURE_BOARDS);
-  facultyOverrides = structuredClone(FIXTURE_FACULTY_OVERRIDES);
-  auditLog.length = 0;
+  mockSessions.clear();
   campusEdits.clear();
+  selectSession(MOCK_DEFAULT_SESSION);
 }
+
+selectSession(MOCK_DEFAULT_SESSION);
 
 function toSummary(b: BoardDetail): BoardSummary {
   const { boardId, degree, degreeShort, department, programme, status, courseCount, submittedBy, submittedAt, members, availableDates, sessionTime, changesRequested, filesCompleteAt, closed, version, numberOfDays, folderLockedAt, accessRemovedAt, accessRestoredAt, nightLock, finalCopy } = b;
@@ -149,7 +180,21 @@ function record(board: BoardDetail, actor: SessionUser, action: string, before: 
   });
 }
 
-export function createMockRepo(): BoardRepo {
+/** The repo for one exam session's sample data. */
+export function createMockRepo(sessionId: string = MOCK_DEFAULT_SESSION): BoardRepo {
+  const repo = buildMockRepo();
+  return Object.fromEntries(
+    Object.entries(repo).map(([name, method]) => [
+      name,
+      (...args: unknown[]) => {
+        selectSession(sessionId);
+        return (method as (...a: unknown[]) => unknown)(...args);
+      },
+    ]),
+  ) as unknown as BoardRepo;
+}
+
+function buildMockRepo(): BoardRepo {
   return {
     async findUserAccess(email) {
       const row = FIXTURE_ACCESS.find(

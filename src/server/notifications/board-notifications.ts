@@ -661,7 +661,7 @@ export async function runDeadlineReminders(
     }
     if (!send) continue;
 
-    if (!(await store.claimReminder(board.boardId, day, kind))) {
+    if (!(await store.claimReminder(env.QPSB_SESSION_ID ?? '', board.boardId, day, kind))) {
       item.outcome = 'already-sent-today';
       continue;
     }

@@ -17,12 +17,14 @@ import type {
   FacultyMember,
   FacultyOverride,
   SessionUser,
+  SessionsResponse,
 } from '@shared/types';
 import type { CheckType } from '@shared/constants/folder-spec';
 import type { SaveFacultyOverrideInput, SetCampusesInput } from '@shared/schemas/faculty';
 import type { SaveAccessInput } from '@shared/schemas/access';
 import type { SetBoardDetailsInput } from '@shared/schemas/board';
-import { api } from './api';
+import type { CreateSessionInput, UpdateSessionInput } from '@shared/schemas/session';
+import { api, setChosenSession } from './api';
 import { queryKeys } from './query-keys';
 
 interface BoardListResponse {
@@ -624,3 +626,60 @@ export function useSendAppointmentEmail(boardId: string) {
   });
 }
 
+
+// ── Exam sessions ─────────────────────────────────────────────────────
+
+/** Which sessions this person can see, which one HoDs see, and which one they are in. */
+export function useExamSessions(enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.sessions,
+    queryFn: () => api.get<SessionsResponse>('/sessions'),
+    staleTime: 60_000,
+    enabled,
+  });
+}
+
+/**
+ * Everything but who is signed in belongs to one session, so a change of
+ * session drops it all and refetches — never shows one session's boards
+ * under another's name while the new ones load.
+ */
+function useResetSessionData() {
+  const queryClient = useQueryClient();
+  return () =>
+    queryClient.resetQueries({ predicate: (q) => q.queryKey[0] !== queryKeys.me[0] });
+}
+
+/** Admins: work in another session. `null` follows the current one. */
+export function useSwitchSession() {
+  const reset = useResetSessionData();
+  return (id: string | null) => {
+    setChosenSession(id);
+    void reset();
+  };
+}
+
+function useSessionMutation<TInput, TResult extends SessionsResponse>(
+  mutationFn: (input: TInput) => Promise<TResult>,
+) {
+  const reset = useResetSessionData();
+  return useMutation({ mutationFn, onSuccess: () => void reset() });
+}
+
+export const useCreateSession = () =>
+  useSessionMutation((input: CreateSessionInput) =>
+    api.post<SessionsResponse & { saved: string; boards: number | null }>('/sessions', input),
+  );
+
+export const useUpdateSession = () =>
+  useSessionMutation(({ id, ...input }: UpdateSessionInput & { id: string }) =>
+    api.post<SessionsResponse & { saved: string; boards: number | null }>(
+      `/sessions/${encodeURIComponent(id)}`,
+      input,
+    ),
+  );
+
+export const useMakeSessionCurrent = () =>
+  useSessionMutation((id: string) =>
+    api.post<SessionsResponse>(`/sessions/${encodeURIComponent(id)}/current`),
+  );

@@ -10,9 +10,9 @@
  * desk screen. See lib/support.tsx.
  */
 import { NavLink, Outlet } from 'react-router';
-import { ExternalLink } from 'lucide-react';
+import { CalendarRange, ExternalLink } from 'lucide-react';
 import type { Role, SessionUser } from '@shared/types';
-import { useBoards, useSession } from '@/lib/hooks';
+import { useBoards, useExamSessions, useSession, useSwitchSession } from '@/lib/hooks';
 import { filesOverdue } from '@shared/domain/board-overdue';
 import { SupportProvider, useAdminUnreadCount } from '@/lib/support';
 import { HelpChatWidget } from './help-chat/HelpChatWidget';
@@ -45,6 +45,7 @@ const NAV: NavEntry[] = [
     badge: 'supportUnread',
   },
   { to: '/access', label: 'Users & Access', roles: ['admin'] },
+  { to: '/sessions', label: 'Exam Sessions', roles: ['admin'] },
   // Admin sees this read-only, to follow what a HoD is looking at.
   {
     to: '/constitution',
@@ -96,6 +97,7 @@ export function AppLayout() {
         </header>
 
         <main className="mx-auto max-w-7xl px-4 py-6">
+          {user && <NotCurrentSessionBanner user={user} />}
           {isPending ? (
             <LoadingState label="Checking access…" />
           ) : user ? (
@@ -170,12 +172,93 @@ function NavBar({ user }: { user: SessionUser }) {
         )}
       </nav>
 
-      <p className="pb-2 text-xs text-slate-500">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pb-2">
+      <SessionSwitcher user={user} />
+      <p className="text-xs text-slate-500">
         <span className="font-semibold text-slate-700">{user.name}</span>
         {' · '}
         {user.role === 'admin' ? 'Administrator' : 'Head of Department'}
         {user.departments.length > 0 && ` · ${user.departments.join(', ')}`}
       </p>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Which exam session the portal is showing. Admins (and viewers) can move
+ * between sessions; HoDs only ever see the current one, so for them this is
+ * a label. Picking the current session follows it — if the office makes a
+ * new session current later, an admin who had not chosen another moves with it.
+ */
+function SessionSwitcher({ user }: { user: SessionUser }) {
+  const { data } = useExamSessions();
+  const switchTo = useSwitchSession();
+  if (!data || data.sessions.length === 0) return null;
+
+  const active = data.sessions.find((s) => s.id === data.activeId);
+  if (user.role === 'hod' || data.sessions.length === 1) {
+    return (
+      <p className="flex items-center gap-1.5 text-xs text-slate-600">
+        <CalendarRange className="h-3.5 w-3.5 text-brand-600" aria-hidden="true" />
+        <span className="font-semibold text-slate-700">{active?.name ?? data.sessions[0]!.name}</span>
+      </p>
+    );
+  }
+
+  return (
+    <label className="flex items-center gap-1.5 text-xs text-slate-600">
+      <CalendarRange className="h-3.5 w-3.5 text-brand-600" aria-hidden="true" />
+      <span className="sr-only">Exam session</span>
+      <select
+        value={data.activeId ?? ''}
+        onChange={(e) => switchTo(e.target.value === data.currentId ? null : e.target.value)}
+        className="rounded-md border border-slate-300 bg-white py-1 pr-7 pl-2 text-xs font-semibold text-slate-700 focus:border-brand-500 focus:ring-1 focus:ring-brand-500 focus:outline-none"
+      >
+        {data.sessions.map((s) => (
+          <option key={s.id} value={s.id}>
+            {s.name}
+            {s.id === data.currentId ? ' (current)' : s.archived ? ' (archived)' : ''}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+/**
+ * An admin working in a session HoDs cannot see is told so on every page —
+ * approving a November board while thinking it is December's is exactly the
+ * mistake two live sessions invite.
+ */
+function NotCurrentSessionBanner({ user }: { user: SessionUser }) {
+  const { data } = useExamSessions(user.role !== 'hod');
+  const switchTo = useSwitchSession();
+  if (!data || user.role === 'hod' || !data.activeId || data.activeId === data.currentId) return null;
+
+  const active = data.sessions.find((s) => s.id === data.activeId);
+  const current = data.sessions.find((s) => s.id === data.currentId);
+  return (
+    <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-md border-l-4 border-amber-500 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+      <p>
+        You are working in <strong>{active?.name ?? data.activeId}</strong>
+        {active?.archived ? ' (archived)' : ''}.
+        {current && (
+          <>
+            {' '}
+            HoDs see <strong>{current.name}</strong>.
+          </>
+        )}
+      </p>
+      {current && (
+        <button
+          type="button"
+          onClick={() => switchTo(null)}
+          className="rounded-md border border-amber-600 px-3 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+        >
+          Go to {current.name}
+        </button>
+      )}
     </div>
   );
 }

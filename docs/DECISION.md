@@ -1157,3 +1157,39 @@ thread without touching the other.
 - Messages are **not** encrypted at rest beyond what Cloudflare provides, and
   a HoD may well paste something sensitive into a support chat. Worth a
   retention policy; currently a thread keeps its last 500 messages forever.
+
+### 2026-12-04 — Exam sessions: November and December side by side
+
+**Decision.** The portal runs several QPSB exam sessions at once (e.g.
+"November 2026 ESE", "December 2026 Supplementary"), each with its own course
+workbook, Drive folders and exam period; board progress, faculty overrides,
+reminders and the audit trail are filed per session. Admins and viewers can
+work in any session; HoDs only ever see the one marked current.
+
+**Why this approach.** Board ids come from QPSB codes, and 14 of December's
+15 codes are November's. With one store keyed by board id alone, every
+December board would have opened in November's state (approved, scheduled,
+closed). Everything that differs between sessions reaches the code through
+`c.env` (`sessionEnv`), so routes, repositories, notifications and the
+folder-access jobs read `SPREADSHEET_ID` or `EXAM_PERIOD` exactly as before;
+only the BoardStore calls gained a session argument.
+
+**Alternatives rejected.** Wiping November's progress (irreversible, loses
+the record). A second Worker per session (new URL, access list and campuses
+re-entered, two Gmail connections). Switching one active session in
+`wrangler.jsonc` (November could not be finished while December runs).
+
+**Migration.** One time, in the BoardStore constructor: existing rows are
+copied under session `nov-2026-ese` (`LEGACY_SESSION`, with the settings
+wrangler.jsonc held, and its board column set to `QPSB_OLD` because the office
+moved November's board names there). The old tables are left untouched.
+Campuses, the Gmail connection, the access list and the support desk stay
+shared by all sessions.
+
+**Cost.** One extra Durable Object read per API request (the session list).
+Admins can act on a non-current session by mistake — mitigated by a banner on
+every page whenever they are not in the current session.
+
+**Code.** `src/server/sessions/` (resolve.ts: who gets which session;
+index.ts: middleware), `src/server/durable-objects/board-store.ts`,
+`src/server/routes/sessions.ts`, `src/client/routes/sessions/index.tsx`.

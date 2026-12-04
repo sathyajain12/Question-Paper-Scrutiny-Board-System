@@ -3,6 +3,7 @@ import type { CheckType } from '@shared/constants/folder-spec';
 
 export const queryKeys = {
   me: ['me'] as const,
+  sessions: ['sessions'] as const,
   boards: ['boards'] as const,
   board: (boardId: string) => ['boards', boardId] as const,
   // Under 'boards', so anything that refreshes the boards refreshes this too.

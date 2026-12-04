@@ -5,19 +5,23 @@
  * one go: each batch here runs as its own alarm — a fresh run with a fresh
  * allowance — saves its place, and sets the next alarm straight away.
  *
- * One instance per board (idFromName(boardId)). Starting it again replaces
+ * One instance per board per session (idFromName(`<session>:<boardId>`)). Starting it again replaces
  * any job in progress, so "Copy again" always begins from scratch.
  */
 import { DurableObject } from 'cloudflare:workers';
 import type { FinalCopy, SessionUser } from '@shared/types';
 import type { Env } from '../env';
 import { getRepo } from '../repositories';
+import { envForSession } from '../sessions';
+import { LEGACY_SESSION } from '../sessions/resolve';
 import { officeDriveToken } from '../notifications/gmail';
 import { copyStep, newCopyState, officeDrive, type CopyState } from '../folder-access/final-copy';
 
 const SYSTEM: SessionUser = { email: 'system@final-copy', name: 'Final copy', role: 'admin', departments: [] };
 
 export interface FinalCopyJobInput {
+  /** The exam session the board belongs to — the outcome is recorded there. */
+  sessionId: string;
   boardId: string;
   boardName: string;
   boardFolderId: string;
@@ -79,7 +83,11 @@ export class FinalCopyJob extends DurableObject<Env['Bindings']> {
   }
 
   private async record(saved: Saved, finalCopy: FinalCopy): Promise<void> {
-    const repo = await getRepo(this.env);
+    // A job started before sessions existed carries none: it was November's.
+    const sessionId = saved.sessionId ?? LEGACY_SESSION.id;
+    const env = await envForSession(this.env, sessionId);
+    if (!env) throw new Error(`Exam session ${sessionId} no longer exists.`);
+    const repo = await getRepo(env);
     await repo.updateFolderAccess(saved.boardId, SYSTEM, 'finalCopy', { finalCopy });
   }
 }

@@ -26,6 +26,9 @@ import demoAuthRoutes from './routes/demo-auth';
 import accessRoutes from './routes/access';
 import mailRoutes from './routes/mail';
 import blueprintRoutes from './routes/blueprints';
+import sessionRoutes from './routes/sessions';
+import { loadSessions, withExamSession } from './sessions';
+import { liveSessions, sessionEnv } from './sessions/resolve';
 
 const app = new Hono<Env>();
 
@@ -71,6 +74,10 @@ app.route('/api/auth/demo', demoAuthRoutes);
 
 // Everything else requires a valid session cookie.
 app.use('/api/*', requireSession);
+// …and is answered from one exam session (server/sessions).
+app.use('/api/*', withExamSession);
+
+app.route('/api/sessions', sessionRoutes);
 
 app.route('/api/me', meRoutes);
 app.route('/api/boards', boardRoutes);
@@ -107,24 +114,45 @@ export default {
   async scheduled(event: ScheduledController, env: Env['Bindings'], ctx: ExecutionContext) {
     ctx.waitUntil(
       (async () => {
-        const repo = await getRepo(env);
+        const when = new Date(event.scheduledTime);
+        // Every session that is not archived: November can be wrapped up while
+        // December runs. Each session runs on its own, so one failing does not
+        // stop the next.
+        let sessions;
         try {
-          await runFolderAccessSchedule(env, repo, new Date(event.scheduledTime));
+          sessions = liveSessions((await loadSessions(env)).sessions);
         } catch (error) {
-          console.error('[FolderAccess] Run failed', error);
+          console.error('[Sessions] Not read; scheduled run skipped', error);
+          return;
         }
-        // Final-submission copies asked for but not finished (a cut-short run).
-        try {
-          const office = { email: 'system@final-copy', name: 'Final copy', role: 'admin' as const, departments: [] };
-          await runDueFinalCopies(env, repo, await repo.listBoards(office));
-        } catch (error) {
-          console.error('[FinalCopy] Run failed', error);
-        }
-        if (!isNineAmIst(new Date(event.scheduledTime))) return;
-        try {
-          await runDeadlineReminders(env, repo);
-        } catch (error) {
-          console.error('[Reminders] Daily check failed', error);
+        for (const session of sessions) {
+          const senv = sessionEnv(env, session);
+          const tag = `[${session.id}]`;
+          let repo;
+          try {
+            repo = await getRepo(senv);
+          } catch (error) {
+            console.error(`${tag} Repository unavailable`, error);
+            continue;
+          }
+          try {
+            await runFolderAccessSchedule(senv, repo, when);
+          } catch (error) {
+            console.error(`${tag} [FolderAccess] Run failed`, error);
+          }
+          // Final-submission copies asked for but not finished (a cut-short run).
+          try {
+            const office = { email: 'system@final-copy', name: 'Final copy', role: 'admin' as const, departments: [] };
+            await runDueFinalCopies(senv, repo, await repo.listBoards(office));
+          } catch (error) {
+            console.error(`${tag} [FinalCopy] Run failed`, error);
+          }
+          if (!isNineAmIst(when)) continue;
+          try {
+            await runDeadlineReminders(senv, repo);
+          } catch (error) {
+            console.error(`${tag} [Reminders] Daily check failed`, error);
+          }
         }
       })(),
     );

@@ -1,4 +1,4 @@
-import type { SessionUser } from '@shared/types';
+import type { ExamSession, SessionUser } from '@shared/types';
 import type { AccessList } from './durable-objects/access-list';
 import type { BoardStore } from './durable-objects/board-store';
 import type { FinalCopyJob } from './durable-objects/final-copy-job';
@@ -68,6 +68,18 @@ export interface Env {
      */
     DATA_SOURCE: 'sheets' | 'fixtures' | string;
     GOOGLE_WORKSPACE_DOMAIN: string;
+
+    // ── Per exam session ──────────────────────────────────────────────
+    // Not set in wrangler.jsonc. Each request (and each scheduled run) is
+    // answered from one exam session, and server/sessions fills these from
+    // it — so the code below this seam reads them exactly as it always has.
+    // SPREADSHEET_ID, DRIVE_ROOT_FOLDER_ID, FINAL_COPY_FOLDER_ID,
+    // BLUEPRINT_FOLDER_ID and EXAM_PERIOD are filled the same way.
+
+    /** The exam session this request belongs to. Board progress is filed under it. */
+    QPSB_SESSION_ID?: string;
+    /** Sheet1 column naming each course's board — "QPSB" unless the session says otherwise. */
+    QPSB_COLUMN?: string;
     SPREADSHEET_ID: string;
     DRIVE_ROOT_FOLDER_ID: string;
     /** Where the support desk emails unanswered threads. Placeholder until set. */
@@ -102,5 +114,7 @@ export interface Env {
   Variables: {
     /** Set by requireSession. Authority comes from here — never from the body. */
     user: SessionUser;
+    /** Set by withExamSession: the exam session this request is answered from. */
+    examSession?: ExamSession;
   };
 }

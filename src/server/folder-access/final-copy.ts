@@ -266,7 +266,11 @@ export async function runFinalCopy(env: Env['Bindings'], repo: BoardRepo, boardI
     const source = await (await getDriveRepo(env)).boardFolder(boardId);
     // The copy itself runs in batches in the FinalCopyJob, which records
     // the outcome (done / failed) on the board when it finishes.
-    await env.FINAL_COPY_JOB.get(env.FINAL_COPY_JOB.idFromName(boardId)).start({
+    // One job per board per session: the same QPSB code in two sessions is
+    // two boards, and each must be able to copy without replacing the other.
+    const sessionId = env.QPSB_SESSION_ID ?? '';
+    await env.FINAL_COPY_JOB.get(env.FINAL_COPY_JOB.idFromName(`${sessionId}:${boardId}`)).start({
+      sessionId,
       boardId,
       boardName: board.department,
       boardFolderId: source.id,

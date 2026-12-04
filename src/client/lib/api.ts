@@ -44,6 +44,42 @@ export function redirectToLogin(): void {
   window.location.href = `/api/auth/login?next=${encodeURIComponent(next)}`;
 }
 
+/**
+ * The exam session an administrator has chosen to work in, sent with every
+ * request (server/sessions). Remembered per browser so a reload stays put.
+ * HoDs never choose: the server answers them from the current session
+ * whatever this says.
+ */
+const SESSION_STORAGE_KEY = 'qpsb.examSession';
+export const SESSION_HEADER = 'X-QPSB-Session';
+
+let chosenSession: string | null = (() => {
+  try {
+    return window.localStorage.getItem(SESSION_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+})();
+
+export function getChosenSession(): string | null {
+  return chosenSession;
+}
+
+export function setChosenSession(id: string | null): void {
+  chosenSession = id;
+  try {
+    if (id) window.localStorage.setItem(SESSION_STORAGE_KEY, id);
+    else window.localStorage.removeItem(SESSION_STORAGE_KEY);
+  } catch {
+    // Private window or blocked storage: the choice lasts until reload.
+  }
+}
+
+/** `&session=<id>` for links the browser follows itself, where no header can ride along. */
+export function sessionParam(): string {
+  return chosenSession ? `&session=${encodeURIComponent(chosenSession)}` : '';
+}
+
 async function request<T>(
   path: string,
   init?: RequestInit,
@@ -60,7 +96,11 @@ async function request<T>(
 ): Promise<T> {
   const res = await fetch(`/api${path}`, {
     ...init,
-    headers: { 'Content-Type': 'application/json', ...init?.headers },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(chosenSession ? { [SESSION_HEADER]: chosenSession } : {}),
+      ...init?.headers,
+    },
   });
 
   if (res.status === 401) {
