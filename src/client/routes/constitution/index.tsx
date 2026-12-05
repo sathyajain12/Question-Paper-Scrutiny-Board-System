@@ -28,7 +28,8 @@ export default function ConstitutionPage() {
           <span className="font-semibold">Viewing as administrator.</span> This
           is the Head of Department’s screen, across every department. It is
           read-only — nominating faculty and confirming session dates remain
-          with the HoD.
+          with the HoD. Open “Faculty the HoD can choose from” on a board to
+          see the exact list in their picker.
         </p>
       ) : (
         // Amber, with an icon and role="note", so the conflict-of-interest rule
