@@ -321,7 +321,10 @@ function SessionForm({
           <input className={INPUT} value={fields.finalCopyFolderId} onChange={set('finalCopyFolderId')} placeholder="A new folder for this session" />
         </label>
         <label className="text-xs font-semibold text-slate-600">
-          Blueprint folder <span className="font-normal text-slate-400">(optional)</span>
+          Blueprint folder{' '}
+          <span className="font-normal text-slate-400">
+            (blank: no blueprints — Blueprint Management is hidden, e.g. supplementary)
+          </span>
           <input className={INPUT} value={fields.blueprintFolderId} onChange={set('blueprintFolderId')} />
         </label>
         <label className="text-xs font-semibold text-slate-600">

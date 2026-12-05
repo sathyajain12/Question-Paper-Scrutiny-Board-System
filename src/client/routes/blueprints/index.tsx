@@ -15,6 +15,7 @@ import {
   useBlueprintQpsbs,
   useBlueprints,
   useSaveBlueprint,
+  useSessionHasBlueprints,
   type BlueprintRow,
 } from '@/lib/hooks';
 
@@ -28,7 +29,26 @@ const COLS = [
   'ESE Max',
 ] as const;
 
+/**
+ * A session without blueprints (a supplementary exam, for one) has no page
+ * here — its tab is hidden, and an old bookmark lands on this note instead
+ * of a list the server would refuse.
+ */
 export default function BlueprintsPage() {
+  const hasBlueprints = useSessionHasBlueprints();
+  if (hasBlueprints === undefined) return <LoadingState />;
+  if (!hasBlueprints) {
+    return (
+      <EmptyState
+        title="No blueprints in this exam session"
+        hint="Blueprint Management is only used in sessions that have blueprints."
+      />
+    );
+  }
+  return <BlueprintWorkspace />;
+}
+
+function BlueprintWorkspace() {
   const [params, setParams] = useSearchParams();
   const qpsbs = useBlueprintQpsbs();
   const [qpsb, setQpsb] = useState(params.get('qpsb') ?? '');

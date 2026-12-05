@@ -12,7 +12,13 @@
 import { NavLink, Outlet } from 'react-router';
 import { CalendarRange, ExternalLink } from 'lucide-react';
 import type { Role, SessionUser } from '@shared/types';
-import { useBoards, useExamSessions, useSession, useSwitchSession } from '@/lib/hooks';
+import {
+  useBoards,
+  useExamSessions,
+  useSession,
+  useSessionHasBlueprints,
+  useSwitchSession,
+} from '@/lib/hooks';
 import { filesOverdue } from '@shared/domain/board-overdue';
 import { SupportProvider, useAdminUnreadCount } from '@/lib/support';
 import { HelpChatWidget } from './help-chat/HelpChatWidget';
@@ -27,6 +33,8 @@ interface NavEntry {
   external?: boolean;
   /** A count shown on the tab: unread support threads, or overdue boards. */
   badge?: 'supportUnread' | 'overdue';
+  /** Only in a session that has blueprints (one given a Blueprint folder). */
+  needsBlueprints?: true;
 }
 
 const NAV: NavEntry[] = [
@@ -62,7 +70,8 @@ const NAV: NavEntry[] = [
   },
   // Blueprint verification — the portal's own page (it replaced the Apps
   // Script site HoDs used to open).
-  { to: '/blueprints', label: 'Blueprint Management', roles: ['hod', 'admin'] },
+  // Hidden in a session without blueprints (e.g. a supplementary exam).
+  { to: '/blueprints', label: 'Blueprint Management', roles: ['hod', 'admin'], needsBlueprints: true },
 ];
 
 export function AppLayout() {
@@ -117,6 +126,8 @@ export function AppLayout() {
 
 function NavBar({ user }: { user: SessionUser }) {
   const supportUnread = useAdminUnreadCount();
+  // Hidden until known, so a session without blueprints never flashes the tab.
+  const hasBlueprints = useSessionHasBlueprints() === true;
   // Same list every page already loads, so the count costs no extra request.
   const { data: boardData } = useBoards();
   const overdueCount =
@@ -125,7 +136,9 @@ function NavBar({ user }: { user: SessionUser }) {
   return (
     <div className="flex flex-1 flex-wrap items-end justify-between gap-3">
       <nav className="flex flex-wrap gap-1">
-        {NAV.filter((entry) => entry.roles.includes(user.role)).map((entry) =>
+        {NAV.filter(
+          (entry) => entry.roles.includes(user.role) && (!entry.needsBlueprints || hasBlueprints),
+        ).map((entry) =>
           entry.external ? (
             <a
               key={entry.to}

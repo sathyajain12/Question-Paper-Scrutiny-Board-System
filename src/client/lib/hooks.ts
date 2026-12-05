@@ -640,6 +640,18 @@ export function useExamSessions(enabled = true) {
 }
 
 /**
+ * Whether the session the portal is showing has blueprints — it does when it
+ * was given a Blueprint folder (a supplementary exam, for one, has none).
+ * `undefined` while the sessions are still loading.
+ */
+export function useSessionHasBlueprints(): boolean | undefined {
+  const { data } = useExamSessions();
+  if (!data) return undefined;
+  const active = data.sessions.find((s) => s.id === data.activeId);
+  return Boolean(active?.blueprintFolderId);
+}
+
+/**
  * Everything but who is signed in belongs to one session, so a change of
  * session drops it all and refetches — never shows one session's boards
  * under another's name while the new ones load.

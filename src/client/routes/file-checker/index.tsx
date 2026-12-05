@@ -25,6 +25,7 @@ import {
   useAcknowledgeChanges,
   useCloseBoard,
   useDeshareFolder,
+  useSessionHasBlueprints,
   type DeshareOutcome,
 } from '@/lib/hooks';
 
@@ -117,6 +118,8 @@ export default function FileCheckerPage() {
   const [askBlueprint, setAskBlueprint] = useState(false);
   const navigate = useNavigate();
   const [verifyBlueprintHint, setVerifyBlueprintHint] = useState(false);
+  // No blueprints in this session (a supplementary exam): no question to ask.
+  const hasBlueprints = useSessionHasBlueprints() !== false;
 
   const answerBlueprint = (verified: boolean) => {
     setAskBlueprint(false);
@@ -344,7 +347,7 @@ export default function FileCheckerPage() {
                 </div>
               )}
 
-              {!isAdmin && (
+              {!isAdmin && hasBlueprints && (
                 // Full width, so it sits on its own line above the buttons.
                 <div className="basis-full space-y-2">
                   <Link
@@ -369,7 +372,7 @@ export default function FileCheckerPage() {
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
-                    onClick={() => setAskBlueprint(true)}
+                    onClick={() => (hasBlueprints ? setAskBlueprint(true) : handleNotifyWorkDone())}
                     disabled={notifyWorkDone.isPending}
                     className="inline-flex items-center justify-center rounded-md bg-emerald-700 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-emerald-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 disabled:opacity-50"
                   >

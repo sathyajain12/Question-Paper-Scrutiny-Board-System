@@ -32,6 +32,14 @@ const SHEET = 'Sheet1';
 
 const blueprints = new Hono<Env>();
 blueprints.use('*', requireRole('admin', 'hod'));
+// A session given no Blueprint folder has no blueprints (a supplementary exam,
+// for one): the page is hidden there, and its API answers the same way.
+blueprints.use('*', async (c, next) => {
+  if (!(c.env.BLUEPRINT_FOLDER_ID ?? '').trim()) {
+    return c.json({ error: 'This exam session has no blueprints.' }, 404);
+  }
+  await next();
+});
 
 export async function token(env: Env['Bindings']): Promise<string> {
   return getAccessToken(env.CACHE, {
