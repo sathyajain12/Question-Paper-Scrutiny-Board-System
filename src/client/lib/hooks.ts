@@ -17,7 +17,9 @@ import type {
   FacultyMember,
   FacultyOverride,
   SessionUser,
+  ExamSession,
   SessionsResponse,
+  SimulatedEmail,
 } from '@shared/types';
 import type { CheckType } from '@shared/constants/folder-spec';
 import type { SaveFacultyOverrideInput, SetCampusesInput } from '@shared/schemas/faculty';
@@ -249,6 +251,29 @@ export function useMailStatus() {
   return useQuery({
     queryKey: ['mail', 'status'],
     queryFn: () => api.get<MailStatus>('/mail/status'),
+  });
+}
+
+/**
+ * The test portal's Email Outbox (MAIL_SIMULATE). `enabled` is false on the
+ * live portal, which has no outbox. An HoD gets only the emails addressed
+ * to them. Refreshes every few seconds so an email
+ * appears soon after the action that sent it.
+ */
+export function useMailOutbox(enabled = true) {
+  return useQuery({
+    queryKey: ['mail', 'outbox'],
+    queryFn: () => api.get<{ enabled: boolean; emails: SimulatedEmail[] }>('/outbox'),
+    enabled,
+    refetchInterval: (query) => (query.state.data?.enabled ? 5000 : false),
+  });
+}
+
+export function useClearMailOutbox() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.post<{ cleared: number }>('/outbox/clear'),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['mail', 'outbox'] }),
   });
 }
 
@@ -647,8 +672,17 @@ export function useExamSessions(enabled = true) {
 export function useSessionHasBlueprints(): boolean | undefined {
   const { data } = useExamSessions();
   if (!data) return undefined;
-  const active = data.sessions.find((s) => s.id === data.activeId);
-  return Boolean(active?.blueprintFolderId);
+  return Boolean(activeSession(data)?.blueprintFolderId);
+}
+
+/** The exam session the portal is showing; `undefined` while loading or if there is none. */
+export function useActiveExamSession(): ExamSession | undefined {
+  const { data } = useExamSessions();
+  return data ? activeSession(data) : undefined;
+}
+
+function activeSession(data: SessionsResponse): ExamSession | undefined {
+  return data.sessions.find((s) => s.id === data.activeId);
 }
 
 /**
@@ -690,6 +724,13 @@ export const useUpdateSession = () =>
       input,
     ),
   );
+
+/** Admin: rewrite the active session's QPSB_Folder tab now. Changes no board. */
+export function useRewriteQpsbFolderSheet() {
+  return useMutation({
+    mutationFn: () => api.post<{ rows: number }>('/boards/qpsb-folder-sheet'),
+  });
+}
 
 export const useMakeSessionCurrent = () =>
   useSessionMutation((id: string) =>

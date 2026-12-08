@@ -20,6 +20,7 @@ import DesharedPage from './routes/deshared';
 import SchedulePage from './routes/schedule';
 import BlueprintsPage from './routes/blueprints';
 import SessionsPage from './routes/sessions';
+import OutboxPage from './routes/outbox';
 
 export default function App() {
   return (
@@ -121,6 +122,16 @@ export default function App() {
           element={
             <RequireRole roles={['admin']}>
               <SessionsPage />
+            </RequireRole>
+          }
+        />
+
+        {/* Test portals only: the server reports the outbox disabled elsewhere. */}
+        <Route
+          path="outbox"
+          element={
+            <RequireRole roles={['admin', 'hod']}>
+              <OutboxPage />
             </RequireRole>
           }
         />

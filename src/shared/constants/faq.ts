@@ -120,15 +120,15 @@ export const FAQ_ENTRIES: FaqEntry[] = [
     category: 'Scheduling',
     question: 'How do I confirm the QPSB session date?',
     answer:
-      'Once the COE administrator publishes available dates, tick every date your board can convene on (you may tick more than one), pick one commencement time — it applies to every date you ticked — then click "Confirm date & time".',
+      'Once the COE administrator publishes available dates, choose ONE of them — the start date, the day your board begins. Then pick the commencement time and the number of days the board needs, and click "Confirm start date, time & duration".',
     keywords: ['session date', 'schedule', 'confirm', 'time', 'commencement'],
   },
   {
     id: 'different-time-per-date',
     category: 'Scheduling',
-    question: 'Can I set a different time for each date?',
+    question: 'Can I set a different time for each day?',
     answer:
-      "No — one commencement time applies to every date you've ticked. If your board genuinely needs different times on different days, contact the COE office.",
+      "No — you choose one start date and one commencement time, and the board runs for the number of days you select from that date. If your board genuinely needs different times on different days, contact the COE office.",
     keywords: ['different time', 'per date', 'multiple times'],
   },
   {

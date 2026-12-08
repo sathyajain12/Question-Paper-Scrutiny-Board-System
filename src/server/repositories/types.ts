@@ -112,6 +112,13 @@ export interface BoardRepo {
 
   // ── writes ─────────────────────────────────────────────────────────
 
+  /**
+   * Rewrites the workbook's QPSB_Folder tab from the portal's boards now,
+   * rather than at the next board change. Throws if it cannot. Returns the
+   * number of board rows written.
+   */
+  rewriteQpsbFolderSheet(): Promise<number>;
+
   /** Sets campuses by email; a blank campus clears it. Returns how many changed. */
   setFacultyCampuses(
     rows: { email: string; campus: string }[],

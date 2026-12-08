@@ -28,6 +28,7 @@ export const LEGACY_SESSION: Omit<ExamSession, 'createdAt' | 'createdBy' | 'upda
   finalCopyFolderId: '1p6y2aztUmbuWb643DeFHOKIPiC4_xSuT',
   blueprintFolderId: '1_NDDpbsjearfZaJXnCkNWH3cfI0MvMZH',
   qpsbColumn: 'QPSB_OLD',
+  supplementary: false,
   archived: false,
 };
 

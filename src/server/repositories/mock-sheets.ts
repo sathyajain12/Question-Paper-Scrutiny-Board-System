@@ -57,12 +57,48 @@ let auditLog: AuditEntry[] = [];
 /** Campus edits made on the campus page, over the fixtures' own campuses. */
 const campusEdits = new Map<string, string>();
 
-function selectSession(sessionId: string): void {
+/**
+ * A board as it stands before its HoD has done anything: Not Submitted, no
+ * members, dates, folder history or final copy. Its programme and courses
+ * stay — they come from the workbook, not from the workflow.
+ */
+export function blankBoard(b: BoardDetail): BoardDetail {
+  return {
+    ...b,
+    status: 'NotSubmitted',
+    submittedBy: null,
+    submittedAt: null,
+    members: [],
+    chairperson: null,
+    availableDates: [],
+    sessionTime: null,
+    numberOfDays: null,
+    changesRequested: false,
+    filesCompleteAt: null,
+    closed: false,
+    folderLockedAt: null,
+    accessRemovedAt: null,
+    accessRestoredAt: null,
+    nightLocked: false,
+    finalCopy: null,
+    actionBy: null,
+    actionAt: null,
+    rejectionReason: null,
+    venueCampuses: [],
+    folderLock: null,
+    nightLock: null,
+    accessRemoval: null,
+    version: 1,
+  };
+}
+
+function selectSession(sessionId: string, blank = false): void {
   let data = mockSessions.get(sessionId);
   if (!data) {
     // Deep clone so mutations don't leak back into the fixture module.
+    const start = structuredClone(FIXTURE_BOARDS);
     data = {
-      boards: structuredClone(FIXTURE_BOARDS),
+      boards: blank ? start.map(blankBoard) : start,
       facultyOverrides: structuredClone(FIXTURE_FACULTY_OVERRIDES),
       auditLog: [],
     };
@@ -181,13 +217,13 @@ function record(board: BoardDetail, actor: SessionUser, action: string, before: 
 }
 
 /** The repo for one exam session's sample data. */
-export function createMockRepo(sessionId: string = MOCK_DEFAULT_SESSION): BoardRepo {
+export function createMockRepo(sessionId: string = MOCK_DEFAULT_SESSION, blank = false): BoardRepo {
   const repo = buildMockRepo();
   return Object.fromEntries(
     Object.entries(repo).map(([name, method]) => [
       name,
       (...args: unknown[]) => {
-        selectSession(sessionId);
+        selectSession(sessionId, blank);
         return (method as (...a: unknown[]) => unknown)(...args);
       },
     ]),
@@ -325,6 +361,11 @@ function buildMockRepo(): BoardRepo {
         people.set(key, entry);
       }
       return [...people.values()].sort((a, b) => a.name.localeCompare(b.name));
+    },
+
+    // Sample data has no workbook to write to.
+    async rewriteQpsbFolderSheet() {
+      return 0;
     },
 
     async setFacultyCampuses(rows) {

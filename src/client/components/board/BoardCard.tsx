@@ -3,10 +3,12 @@ import { CalendarCheck, ChevronDown, Users } from 'lucide-react';
 import { Link } from 'react-router';
 import type { BoardSummary, Course, FacultyMember } from '@shared/types';
 import { courseCodeLabel } from '@shared/domain/course';
+import { dayOptions, fixedNumberOfDays } from '@shared/domain/board-days';
 import { formatDateLong } from '@/lib/format';
 import {
   useBoard,
   useConfirmSchedule,
+  useActiveExamSession,
   useSession,
   useSubmitConstitution,
 } from '@/lib/hooks';
@@ -36,6 +38,11 @@ export function BoardCard({
   const submit = useSubmitConstitution(summary.boardId);
   const schedule = useConfirmSchedule(summary.boardId);
   const { data: me } = useSession();
+  const examSession = useActiveExamSession();
+  // One fixed day for a small board in a supplementary session, else null.
+  const fixedDays = data
+    ? fixedNumberOfDays(data.board.courses.length, examSession?.supplementary)
+    : null;
 
   return (
     <section className="rounded-xl bg-white p-5 shadow-sm ring-1 ring-slate-200">
@@ -127,6 +134,13 @@ export function BoardCard({
                     <p className="mt-4 text-sm font-semibold text-slate-700">
                       Dates offered — awaiting the Head of Department’s choice
                     </p>
+                    {fixedDays !== null && (
+                      <p className="mt-1 text-xs text-slate-500">
+                        {fixedDays} day, fixed — a board of {data.board.courses.length}{' '}
+                        {data.board.courses.length === 1 ? 'course' : 'courses'} in the supplementary
+                        examination.
+                      </p>
+                    )}
                     <ul className="mt-2 flex flex-wrap gap-2">
                       {data.board.availableDates.map((d) => (
                         <li
@@ -141,10 +155,12 @@ export function BoardCard({
                 ) : (
                   <>
                     <p className="mt-4 text-sm font-semibold text-slate-700">
-                      Select your preferred session date(s) and time
+                      Select the start date and time
                     </p>
                     <SessionPicker
                       availableDates={data.board.availableDates}
+                      fixedDays={fixedDays}
+                      dayChoices={dayOptions(examSession?.supplementary)}
                       submitting={schedule.isPending}
                       onConfirm={(dates, time, numberOfDays) =>
                         schedule.mutate({

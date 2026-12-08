@@ -42,6 +42,7 @@ import {
   submitConstitutionSchema,
 } from '@shared/schemas/board';
 import { filesOverdue } from '@shared/domain/board-overdue';
+import { dayOptions, fixedNumberOfDays, maxOfferedDates } from '@shared/domain/board-days';
 import type { ClosedBoardRecord } from '@shared/types';
 import type { AuditEntry } from '../repositories/types';
 import {
@@ -86,6 +87,22 @@ function inBackground(c: Context<Env>, work: Promise<void>): void {
  * Admin: which HoDs the daily deadline check would remind today. Never sends —
  * it is how the reminders are checked before (and after) switching them on.
  */
+/**
+ * Admin: rewrite the workbook's QPSB_Folder tab now, instead of waiting for
+ * the next board change — e.g. after the office cleared it for a new
+ * session. Writes only that tab and sends nothing.
+ */
+boards.post('/qpsb-folder-sheet', requireRole('admin'), async (c) => {
+  try {
+    const rows = await (await getRepo(c.env)).rewriteQpsbFolderSheet();
+    return c.json({ rows });
+  } catch (error) {
+    console.error('[QPSB_Folder] Rewrite failed:', error);
+    const message = error instanceof Error ? error.message : String(error);
+    return c.json({ error: `The QPSB_Folder tab could not be written: ${message}` }, 502);
+  }
+});
+
 boards.get('/reminders/preview', requireRole('admin'), async (c) => {
   const repo = await getRepo(c.env);
   return c.json(await runDeadlineReminders(c.env, repo, { dryRun: true }));
@@ -239,6 +256,18 @@ boards.post(
   async (c) => {
     const { dates, version } = c.req.valid('json');
     const repo = await getRepo(c.env);
+
+    // In a supplementary: one date for a board of up to three courses, two
+    // for a larger one (board-days.ts).
+    const current = await repo.getBoard(c.req.param('boardId'));
+    const max = maxOfferedDates(current?.courses.length ?? 0, c.get('examSession')?.supplementary);
+    if (dates.length > max) {
+      return c.json(
+        { error: `Offer at most ${max} ${max === 1 ? 'date' : 'dates'} for this board.` },
+        400,
+      );
+    }
+
     const board = await repo.offerDates(
       c.req.param('boardId'),
       c.get('user'),
@@ -257,9 +286,22 @@ boards.post(
   requireRole('hod'),
   zValidator('json', confirmScheduleSchema),
   async (c) => {
-    const { dates, time, version, numberOfDays } = c.req.valid('json');
+    const { dates, time, version } = c.req.valid('json');
     const user = c.get('user');
     const repo = await getRepo(c.env);
+
+    // A small board in a supplementary session runs one day, whatever the
+    // request says — the picker offers no choice there either.
+    // A larger one may run at most two days there (board-days.ts).
+    const supplementary = c.get('examSession')?.supplementary;
+    const current = await repo.getBoard(c.req.param('boardId'));
+    const numberOfDays =
+      fixedNumberOfDays(current?.courses.length ?? 0, supplementary) ??
+      c.req.valid('json').numberOfDays;
+    if (!dayOptions(supplementary).includes(numberOfDays)) {
+      return c.json({ error: `Choose ${dayOptions(supplementary).join(' or ')} days.` }, 400);
+    }
+
     const board = await repo.confirmSchedule(
       c.req.param('boardId'),
       user,

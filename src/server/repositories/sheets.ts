@@ -262,52 +262,58 @@ export function createSheetsRepo(
    */
   async function syncQpsbFolderSheet(): Promise<void> {
     try {
-      const [boards, audit] = await Promise.all([
-        allBoards(),
-        store.auditByActions(['confirmSchedule', 'setBoardDetails'], sessionId),
-      ]);
-
-      // Board folders by QPSB name, for the folder columns.
-      const folders = new Map<string, BoardFolder>();
-      try {
-        const url = new URL('https://www.googleapis.com/drive/v3/files');
-        url.searchParams.set(
-          'q',
-          `'${env.DRIVE_ROOT_FOLDER_ID}' in parents and trashed = false and mimeType = 'application/vnd.google-apps.folder'`,
-        );
-        url.searchParams.set('fields', 'files(id,name,createdTime)');
-        url.searchParams.set('pageSize', '1000');
-        url.searchParams.set('supportsAllDrives', 'true');
-        url.searchParams.set('includeItemsFromAllDrives', 'true');
-        const res = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
-        if (res.ok) {
-          const body = (await res.json()) as { files?: BoardFolder[] };
-          for (const f of body.files ?? []) folders.set(f.name.trim(), f);
-        }
-      } catch (error) {
-        console.warn('[QPSB_Folder] Drive folders not read:', error);
-      }
-
-      // Latest schedule confirmation per board, for "Date Confirmed Time".
-      const confirmedAt = new Map<string, string>();
-      for (const entry of audit) confirmedAt.set(entry.boardId, entry.timestamp);
-
-      // Merge with what is there — the folder columns belong to the office's
-      // folder-creation step and are never overwritten (qpsb-folder-sheet.ts).
-      const existing = await readRange(env.SPREADSHEET_ID, accessToken, `${QPSB_FOLDER_TAB}!A2:Q`);
-      const rows = mergeQpsbFolderRows(existing, boards, folders, confirmedAt);
-      const toWrite = padToClear(rows, existing.length);
-      if (toWrite.length === 0) return;
-      await updateRange(
-        env.SPREADSHEET_ID,
-        accessToken,
-        `${QPSB_FOLDER_TAB}!A2:Q${toWrite.length + 1}`,
-        toWrite,
-        'USER_ENTERED',
-      );
+      await writeQpsbFolderSheet();
     } catch (error) {
       console.error('[QPSB_Folder] Sync failed:', error);
     }
+  }
+
+  /** The rewrite itself; throws, so an admin asking for it hears why it failed. Returns rows written. */
+  async function writeQpsbFolderSheet(): Promise<number> {
+    const [boards, audit] = await Promise.all([
+      allBoards(),
+      store.auditByActions(['confirmSchedule', 'setBoardDetails'], sessionId),
+    ]);
+
+    // Board folders by QPSB name, for the folder columns.
+    const folders = new Map<string, BoardFolder>();
+    try {
+      const url = new URL('https://www.googleapis.com/drive/v3/files');
+      url.searchParams.set(
+        'q',
+        `'${env.DRIVE_ROOT_FOLDER_ID}' in parents and trashed = false and mimeType = 'application/vnd.google-apps.folder'`,
+      );
+      url.searchParams.set('fields', 'files(id,name,createdTime)');
+      url.searchParams.set('pageSize', '1000');
+      url.searchParams.set('supportsAllDrives', 'true');
+      url.searchParams.set('includeItemsFromAllDrives', 'true');
+      const res = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
+      if (res.ok) {
+        const body = (await res.json()) as { files?: BoardFolder[] };
+        for (const f of body.files ?? []) folders.set(f.name.trim(), f);
+      }
+    } catch (error) {
+      console.warn('[QPSB_Folder] Drive folders not read:', error);
+    }
+
+    // Latest schedule confirmation per board, for "Date Confirmed Time".
+    const confirmedAt = new Map<string, string>();
+    for (const entry of audit) confirmedAt.set(entry.boardId, entry.timestamp);
+
+    // Merge with what is there — the folder columns belong to the office's
+    // folder-creation step and are never overwritten (qpsb-folder-sheet.ts).
+    const existing = await readRange(env.SPREADSHEET_ID, accessToken, `${QPSB_FOLDER_TAB}!A2:Q`);
+    const rows = mergeQpsbFolderRows(existing, boards, folders, confirmedAt);
+    const toWrite = padToClear(rows, existing.length);
+    if (toWrite.length === 0) return 0;
+    await updateRange(
+      env.SPREADSHEET_ID,
+      accessToken,
+      `${QPSB_FOLDER_TAB}!A2:Q${toWrite.length + 1}`,
+      toWrite,
+      'USER_ENTERED',
+    );
+    return rows.length;
   }
 
   return {
@@ -449,6 +455,10 @@ export function createSheetsRepo(
       return [...people.values()]
         .map((p) => ({ ...p, departments: p.departments.sort() }))
         .sort((a, b) => a.name.localeCompare(b.name));
+    },
+
+    async rewriteQpsbFolderSheet() {
+      return writeQpsbFolderSheet();
     },
 
     async setFacultyCampuses(rows, actor) {

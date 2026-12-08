@@ -19,6 +19,7 @@ import {
   updateSessionSchema,
   type SessionFieldsInput,
 } from '@shared/schemas/session';
+import { ONE_DAY_MAX_COURSES, SUPPLEMENTARY_MAX_DAYS } from '@shared/domain/board-days';
 import { Button } from '@/components/ui/Button';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/states';
 import { formatDateLong } from '@/lib/format';
@@ -26,6 +27,7 @@ import {
   useCreateSession,
   useExamSessions,
   useMakeSessionCurrent,
+  useRewriteQpsbFolderSheet,
   useSwitchSession,
   useUpdateSession,
 } from '@/lib/hooks';
@@ -41,6 +43,7 @@ const EMPTY: SessionFieldsInput = {
   finalCopyFolderId: '',
   blueprintFolderId: '',
   qpsbColumn: 'QPSB',
+  supplementary: false,
 };
 
 const sheetUrl = (id: string) => `https://docs.google.com/spreadsheets/d/${encodeURIComponent(id)}/edit`;
@@ -49,6 +52,7 @@ const folderUrl = (id: string) => `https://drive.google.com/drive/folders/${enco
 export default function SessionsPage() {
   const list = useExamSessions();
   const makeCurrent = useMakeSessionCurrent();
+  const rewriteSheet = useRewriteQpsbFolderSheet();
   const switchTo = useSwitchSession();
   const [editing, setEditing] = useState<ExamSession | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -86,9 +90,9 @@ export default function SessionsPage() {
         <div className="mt-5 space-y-8">
           <section>
             <h3 className="text-xs font-semibold tracking-wide text-slate-500 uppercase">Sessions</h3>
-            {makeCurrent.error && (
+            {(makeCurrent.error || rewriteSheet.error) && (
               <div className="mt-2">
-                <ErrorState error={makeCurrent.error} />
+                <ErrorState error={makeCurrent.error ?? rewriteSheet.error} />
               </div>
             )}
             {data.sessions.length === 0 ? (
@@ -131,7 +135,12 @@ export default function SessionsPage() {
                               {s.blueprintFolderId ? (
                                 <LinkItem href={folderUrl(s.blueprintFolderId)} label="Blueprint folder" />
                               ) : (
-                                <li className="text-slate-400">No Blueprint column</li>
+                                <li className="text-slate-400">No blueprints</li>
+                              )}
+                              {s.supplementary && (
+                                <li className="text-slate-500">
+                                  Supplementary — boards of up to {ONE_DAY_MAX_COURSES} courses get 1 day, the rest at most {SUPPLEMENTARY_MAX_DAYS}
+                                </li>
                               )}
                               {s.qpsbColumn !== 'QPSB' && (
                                 <li className="text-slate-500">Boards read from column “{s.qpsbColumn}”</li>
@@ -173,6 +182,26 @@ export default function SessionsPage() {
                                   }
                                 >
                                   Make current
+                                </Button>
+                              )}
+                              {isActive && (
+                                // Runs in the session being worked in, so only offered on its row.
+                                <Button
+                                  variant="secondary"
+                                  title="Write every board's progress into this workbook's QPSB_Folder tab now"
+                                  loading={rewriteSheet.isPending}
+                                  onClick={() =>
+                                    rewriteSheet.mutate(undefined, {
+                                      onSuccess: ({ rows }) =>
+                                        setNotice(
+                                          rows === 0
+                                            ? `${s.name}: QPSB_Folder tab rewritten — no board has progress yet, so it holds only the office's folder rows.`
+                                            : `${s.name}: QPSB_Folder tab rewritten — ${rows} ${rows === 1 ? 'row' : 'rows'}.`,
+                                        ),
+                                    })
+                                  }
+                                >
+                                  Update QPSB_Folder sheet
                                 </Button>
                               )}
                               <Button
@@ -330,6 +359,22 @@ function SessionForm({
         <label className="text-xs font-semibold text-slate-600">
           Sheet1 column naming each board
           <input className={INPUT} value={fields.qpsbColumn} onChange={set('qpsbColumn')} required />
+        </label>
+
+        <label className="flex items-start gap-2 text-sm text-slate-700 sm:col-span-2">
+          <input
+            type="checkbox"
+            className="mt-0.5"
+            checked={fields.supplementary ?? false}
+            onChange={(e) => setFields((f) => ({ ...f, supplementary: e.target.checked }))}
+          />
+          <span>
+            <span className="font-semibold">Supplementary examination</span>
+            <span className="block text-xs text-slate-500">
+              A board with up to {ONE_DAY_MAX_COURSES} courses gets 1 day, fixed. A larger board
+              chooses 1 to {SUPPLEMENTARY_MAX_DAYS} days.
+            </span>
+          </span>
         </label>
 
         <div className="flex flex-col justify-end gap-2 text-sm text-slate-700">

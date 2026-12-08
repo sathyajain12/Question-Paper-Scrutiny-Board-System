@@ -25,6 +25,7 @@ import emailPreviewRoutes from './routes/email-preview';
 import demoAuthRoutes from './routes/demo-auth';
 import accessRoutes from './routes/access';
 import mailRoutes from './routes/mail';
+import outboxRoutes from './routes/outbox';
 import blueprintRoutes from './routes/blueprints';
 import sessionRoutes from './routes/sessions';
 import { loadSessions, withExamSession } from './sessions';
@@ -88,6 +89,7 @@ app.route('/api/downloads', downloadRoutes);
 app.route('/api/support', supportRoutes);
 app.route('/api/access', accessRoutes);
 app.route('/api/mail', mailRoutes);
+app.route('/api/outbox', outboxRoutes);
 app.route('/api/blueprints', blueprintRoutes);
 
 app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404));

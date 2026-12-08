@@ -67,6 +67,18 @@ export interface Env {
      * which meant one wrong variable exposed an admin console.
      */
     DATA_SOURCE: 'sheets' | 'fixtures' | string;
+    /**
+     * Fixtures only: "true" starts every sample board blank — Not Submitted,
+     * no members, dates or history — for testing the workflow end to end.
+     * Ignored on the live workbook.
+     */
+    FIXTURES_BLANK?: string;
+    /**
+     * Fixtures only: "true" records every email in the portal's Email Outbox
+     * (admin page) instead of sending it — nothing reaches Gmail. Ignored on
+     * the live workbook, so it can never swallow real notifications.
+     */
+    MAIL_SIMULATE?: string;
     GOOGLE_WORKSPACE_DOMAIN: string;
 
     // ── Per exam session ──────────────────────────────────────────────

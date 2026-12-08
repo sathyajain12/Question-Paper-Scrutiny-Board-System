@@ -2,6 +2,7 @@
  * Typed fetch wrapper. Same-origin, so the session cookie rides along
  * automatically — no token juggling in the client.
  */
+import { errorText } from '@shared/error-text';
 
 export class ApiError extends Error {
   constructor(
@@ -110,10 +111,10 @@ async function request<T>(
 
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as {
-      error?: string;
+      error?: unknown;
       code?: string;
     };
-    throw new ApiError(res.status, body.error ?? res.statusText, body.code);
+    throw new ApiError(res.status, errorText(body.error) ?? res.statusText, body.code);
   }
 
   return res.json() as Promise<T>;

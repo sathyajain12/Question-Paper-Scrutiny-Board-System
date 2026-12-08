@@ -1,6 +1,10 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "qpsb-portal",
+  // The office's Cloudflare account (eddrsmaster@). Pinned so a deploy can
+  // only ever go here, whichever account wrangler happens to be signed in to —
+  // signed in elsewhere, it fails instead of publishing to the wrong account.
+  "account_id": "0dbef9e86505087b5e6152aa17a13820",
   "main": "src/server/index.ts",
   "compatibility_date": "2026-08-01",
   "compatibility_flags": ["nodejs_compat"],

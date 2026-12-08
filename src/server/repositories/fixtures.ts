@@ -29,6 +29,10 @@ export const FIXTURE_FACULTY: FacultyMember[] = [
   { email: 'chem1@sssihl.edu.in', name: 'Dr. D. Shanthi', campus: 'Anantapur', department: 'Chemistry' },
   { email: 'chem2@sssihl.edu.in', name: 'Dr. L. Prakash', campus: 'Prasanthi Nilayam', department: 'Chemistry' },
   { email: 'chem3@sssihl.edu.in', name: 'Dr. C. Balaji', campus: 'Prasanthi Nilayam', department: 'Chemistry' },
+
+  { email: 'stat1@sssihl.edu.in', name: 'Dr. K. Meera', campus: 'Prasanthi Nilayam', department: 'Statistics' },
+  { email: 'stat2@sssihl.edu.in', name: 'Dr. R. Vasudevan', campus: 'Anantapur', department: 'Statistics' },
+  { email: 'stat3@sssihl.edu.in', name: 'Dr. S. Harini', campus: 'Brindavan', department: 'Statistics' },
 ];
 
 function facultyByEmail(email: string): FacultyMember {
@@ -65,6 +69,12 @@ const chemCourses = [
   { courseCode: 'CHE401', courseTitle: 'Organic Chemistry', semester: 'I', driveFolderId: 'fld-che401' },
   { courseCode: 'CHE402', courseTitle: 'Physical Chemistry', semester: 'I', driveFolderId: 'fld-che402' },
   { courseCode: 'CHE403', courseTitle: 'Inorganic Chemistry', semester: 'II', driveFolderId: 'fld-che403' },
+];
+
+// Two courses: a one-day board in a supplementary session (domain/board-days).
+const statCourses = [
+  { courseCode: 'STA401', courseTitle: 'Probability Theory', semester: 'I', driveFolderId: 'fld-sta401' },
+  { courseCode: 'STA402', courseTitle: 'Statistical Inference', semester: 'II', driveFolderId: 'fld-sta402' },
 ];
 
 /**
@@ -151,6 +161,34 @@ export const FIXTURE_BOARDS: BoardDetail[] = [
     filesCompleteAt: null,
     closed: false,
     version: 5,
+  },
+  {
+    // Approved with dates offered and only two courses — beside Computer
+    // Science's six, it shows both sides of the supplementary one-day rule.
+    boardId: 'msc-statistics-2026',
+    degree: 'Master of Science',
+    degreeShort: 'M.Sc.',
+    department: 'Statistics',
+    programme: 'M.Sc. Statistics',
+    status: 'Approved',
+    courseCount: statCourses.length,
+    courses: statCourses,
+    chairperson: facultyByEmail('stat1@sssihl.edu.in'),
+    members: [facultyByEmail('stat2@sssihl.edu.in'), facultyByEmail('stat3@sssihl.edu.in')],
+    availableDates: [
+      { date: '2026-09-16', isSelected: false },
+      { date: '2026-09-17', isSelected: false },
+    ],
+    sessionTime: null,
+    submittedBy: 'cs1@sssihl.edu.in',
+    submittedAt: '2026-08-06T12:10:00Z',
+    actionBy: 'coe@sssihl.edu.in',
+    actionAt: '2026-08-08T15:45:00Z',
+    rejectionReason: null,
+    changesRequested: false,
+    filesCompleteAt: null,
+    closed: false,
+    version: 4,
   },
   {
     boardId: 'msc-chemistry-2026',
@@ -299,7 +337,7 @@ export const FIXTURE_ACCESS = [
     email: 'hod.cs@sssihl.edu.in',
     name: 'Dr. M. Anand',
     role: 'hod' as const,
-    // A HoD holding two departments — exercises the multi-board layout.
-    departments: ['Computer Science', 'Physics'],
+    // A HoD holding several departments — exercises the multi-board layout.
+    departments: ['Computer Science', 'Physics', 'Statistics'],
   },
 ];

@@ -1,10 +1,12 @@
 import { useRef, useState } from 'react';
 import type { BoardSummary } from '@shared/types';
+import { MAX_OFFERED_DATES, maxOfferedDates } from '@shared/domain/board-days';
 import { LockFolder } from './LockFolder';
 import { ReopenBoard } from './ReopenBoard';
 import {
   useApproveBoard,
   useOfferDates,
+  useActiveExamSession,
   useRejectBoard,
   useRequestChanges,
   useCheckAppointmentEmail,
@@ -255,9 +257,12 @@ function ApproveOrReject({ board }: { board: BoardSummary }) {
 
 function OfferDates({ board }: { board: BoardSummary }) {
   const offer = useOfferDates(board.boardId);
-  const [dates, setDates] = useState<string[]>(['', '', '', '']);
+  const supplementary = useActiveExamSession()?.supplementary;
+  // One slot for a small supplementary board, two for a larger one, else four.
+  const slots = maxOfferedDates(board.courseCount, supplementary);
+  const [dates, setDates] = useState<string[]>(() => Array<string>(MAX_OFFERED_DATES).fill(''));
 
-  const chosen = dates.filter(Boolean);
+  const chosen = dates.slice(0, slots).filter(Boolean);
   const alreadyOffered = board.availableDates.length > 0;
 
   return (
@@ -276,10 +281,18 @@ function OfferDates({ board }: { board: BoardSummary }) {
 
       <fieldset>
         <legend className="text-xs font-semibold text-slate-600">
-          {alreadyOffered ? 'Replace offered dates' : 'Offer session dates'}
+          {alreadyOffered
+            ? slots === 1 ? 'Replace offered date' : 'Replace offered dates'
+            : slots === 1 ? 'Offer session date' : 'Offer session dates'}
         </legend>
+        {supplementary && (
+          <p className="mt-0.5 text-[11px] text-slate-500">
+            Supplementary — {slots === 1 ? 'one date' : `up to ${slots} dates`} for a board of{' '}
+            {board.courseCount} {board.courseCount === 1 ? 'course' : 'courses'}.
+          </p>
+        )}
         <div className="mt-1 grid gap-1.5">
-          {dates.map((value, i) => (
+          {dates.slice(0, slots).map((value, i) => (
             <input
               // Fixed-length slot list, so the index is a stable identity here.
               key={i}

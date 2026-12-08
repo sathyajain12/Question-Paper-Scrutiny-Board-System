@@ -3,12 +3,12 @@ import { PencilLine, Plus, X } from 'lucide-react';
 import type { BoardDetail, FacultyMember } from '@shared/types';
 import {
   MIN_BOARD_MEMBERS,
-  NUMBER_OF_DAYS,
   ADMIN_SESSION_TIMES,
   setBoardDetailsSchema,
 } from '@shared/schemas/board';
 import { CAMPUSES } from '@shared/constants/campus';
-import { useAccessList, useSetBoardDetails } from '@/lib/hooks';
+import { dayOptions, fixedNumberOfDays } from '@shared/domain/board-days';
+import { useAccessList, useActiveExamSession, useSetBoardDetails } from '@/lib/hooks';
 import { Button } from '../ui/Button';
 import { ErrorState } from '../ui/states';
 
@@ -30,6 +30,9 @@ export function SetBoardDetails({
   const [open, setOpen] = useState(false);
   const access = useAccessList();
   const save = useSetBoardDetails(board.boardId);
+  // A small supplementary board starts at its one fixed day; the office may still change it.
+  const supplementary = useActiveExamSession()?.supplementary;
+  const fixedDays = fixedNumberOfDays(board.courses.length, supplementary);
 
   const hods = (access.data?.users ?? []).filter(
     (u) => u.role === 'hod' && u.departments.includes(board.department),
@@ -47,7 +50,9 @@ export function SetBoardDetails({
   const [dates, setDates] = useState<string[]>(selectedDates.length ? selectedDates : ['']);
   const [time, setTime] = useState<string>(board.sessionTime ?? '');
   const [campuses, setCampuses] = useState<string[]>(board.venueCampuses ?? []);
-  const [days, setDays] = useState<string>(board.numberOfDays ? String(board.numberOfDays) : '');
+  const [days, setDays] = useState<string>(
+    board.numberOfDays ? String(board.numberOfDays) : fixedDays ? String(fixedDays) : '',
+  );
   const [problem, setProblem] = useState<string | null>(null);
   const [done, setDone] = useState(false);
 
@@ -188,7 +193,7 @@ export function SetBoardDetails({
           Number of days
           <select value={days} onChange={(e) => setDays(e.target.value)} className={FIELD}>
             <option value="">— Choose —</option>
-            {NUMBER_OF_DAYS.map((n) => (
+            {dayOptions(supplementary).map((n) => (
               <option key={n} value={n}>
                 {n} {n === 1 ? 'day' : 'days'}
               </option>

@@ -23,7 +23,9 @@ export function usingFixtures(env: Env['Bindings']): boolean {
 }
 
 export async function getRepo(env: Env['Bindings']): Promise<BoardRepo> {
-  if (usingFixtures(env)) return createMockRepo(env.QPSB_SESSION_ID || undefined);
+  if (usingFixtures(env)) {
+    return createMockRepo(env.QPSB_SESSION_ID || undefined, env.FIXTURES_BLANK === 'true');
+  }
 
   const accessToken = await getAccessToken(env.CACHE, {
     clientEmail: env.GOOGLE_SA_EMAIL,

@@ -188,6 +188,7 @@ describe('faculty overrides', () => {
       'Computer Science',
       'Mathematics',
       'Physics',
+      'Statistics',
     ]);
   });
 

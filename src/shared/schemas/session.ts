@@ -38,6 +38,8 @@ export const sessionFieldsSchema = z.object({
   finalCopyFolderId: optionalId('Drive folder'),
   blueprintFolderId: optionalId('Drive folder'),
   qpsbColumn: z.string().trim().min(1).max(40).default('QPSB'),
+  /** Supplementary examination — small boards get one day (domain/board-days). */
+  supplementary: z.boolean().default(false),
 });
 
 export const createSessionSchema = sessionFieldsSchema.extend({

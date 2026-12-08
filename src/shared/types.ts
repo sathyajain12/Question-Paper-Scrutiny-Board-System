@@ -6,6 +6,19 @@ import type { SUPPORT_CATEGORIES } from './constants/support';
 
 export type Role = 'admin' | 'hod' | 'viewer';
 
+/** An email the test portal recorded instead of sending (MAIL_SIMULATE). */
+export interface SimulatedEmail {
+  id: number;
+  /** ISO time it would have gone out. */
+  at: string;
+  from: string;
+  to: string[];
+  cc: string[];
+  subject: string;
+  text: string;
+  html: string | null;
+}
+
 export type BoardStatus =
   | 'NotSubmitted'
   | 'Submitted'
@@ -474,6 +487,12 @@ export interface ExamSession {
   blueprintFolderId: string;
   /** Sheet1 column naming each course's board. Usually "QPSB". */
   qpsbColumn: string;
+  /**
+   * A supplementary examination: a board with at most three courses gets one
+   * day, fixed; larger boards choose (shared/domain/board-days.ts). Absent on
+   * sessions saved before the setting existed — read as false.
+   */
+  supplementary?: boolean;
   /**
    * Closed for good: still viewable by admins, but the 10-minute folder-access
    * check, final copies and reminders no longer run for it.

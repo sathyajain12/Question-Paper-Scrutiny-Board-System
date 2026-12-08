@@ -17,6 +17,7 @@ import {
   useExamSessions,
   useSession,
   useSessionHasBlueprints,
+  useMailOutbox,
   useSwitchSession,
 } from '@/lib/hooks';
 import { filesOverdue } from '@shared/domain/board-overdue';
@@ -35,6 +36,8 @@ interface NavEntry {
   badge?: 'supportUnread' | 'overdue';
   /** Only in a session that has blueprints (one given a Blueprint folder). */
   needsBlueprints?: true;
+  /** Only on a test portal that records emails instead of sending them. */
+  needsOutbox?: true;
 }
 
 const NAV: NavEntry[] = [
@@ -61,6 +64,7 @@ const NAV: NavEntry[] = [
     roles: ['hod', 'viewer', 'admin'],
   },
   { to: '/checker', label: 'File Checker', roles: ['admin', 'hod', 'viewer'] },
+  { to: '/outbox', label: 'Email Outbox (test)', roles: ['admin', 'hod'], needsOutbox: true },
   {
     // The office's programme resources page (a separate Apps Script site).
     to: 'https://script.google.com/a/macros/sssihl.edu.in/s/AKfycbx6djLM0kT-VbBxjWzGI_iYpfBAEHqBLQddFVHHq3DRqCjYxwsAlrrPZV8JDRZtd6CiqQ/exec',
@@ -128,6 +132,8 @@ function NavBar({ user }: { user: SessionUser }) {
   const supportUnread = useAdminUnreadCount();
   // Hidden until known, so a session without blueprints never flashes the tab.
   const hasBlueprints = useSessionHasBlueprints() === true;
+  // Hidden until the server says this portal simulates email (never live).
+  const hasOutbox = useMailOutbox(user.role === 'admin' || user.role === 'hod').data?.enabled === true;
   // Same list every page already loads, so the count costs no extra request.
   const { data: boardData } = useBoards();
   const overdueCount =
@@ -137,7 +143,10 @@ function NavBar({ user }: { user: SessionUser }) {
     <div className="flex flex-1 flex-wrap items-end justify-between gap-3">
       <nav className="flex flex-wrap gap-1">
         {NAV.filter(
-          (entry) => entry.roles.includes(user.role) && (!entry.needsBlueprints || hasBlueprints),
+          (entry) =>
+            entry.roles.includes(user.role) &&
+            (!entry.needsBlueprints || hasBlueprints) &&
+            (!entry.needsOutbox || hasOutbox),
         ).map((entry) =>
           entry.external ? (
             <a

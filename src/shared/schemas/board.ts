@@ -84,13 +84,15 @@ export const offerDatesSchema = z.object({
   dates: z
     .array(isoDate)
     .min(1, 'Offer at least one date.')
-    .max(4, 'At most four dates may be offered.')
+    .max(4, 'At most four dates may be offered.') // MAX_OFFERED_DATES; fewer in a supplementary (board-days.ts)
     .refine((d) => new Set(d).size === d.length, 'Duplicate dates.'),
 });
 
 export const confirmScheduleSchema = z.object({
   version,
-  dates: z.array(isoDate).min(1, 'Select at least one date.'),
+  // One date: the day the board starts. It runs `numberOfDays` from there.
+  // Kept as an array so storage and emails are unchanged.
+  dates: z.array(isoDate).length(1, 'Select one start date.'),
   time: z.enum(SESSION_TIMES),
   numberOfDays,
 });

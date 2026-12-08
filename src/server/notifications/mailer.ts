@@ -15,6 +15,7 @@
  */
 import type { Env } from '../env';
 import type { MailConnection } from '../durable-objects/board-store';
+import { BOARD_STORE_ID } from '../durable-objects/board-store';
 import { gmailConnection, sendViaGmail } from './gmail';
 
 export interface OutboundEmail {
@@ -74,6 +75,15 @@ function recipients(value: string | string[] | undefined): string[] {
     });
 }
 
+/**
+ * True on a sample-data test portal with MAIL_SIMULATE on: every email is
+ * recorded in the Email Outbox instead of being sent. Never on the live
+ * workbook, whatever MAIL_SIMULATE says — real notifications must go out.
+ */
+export function mailSimulated(env: Env['Bindings']): boolean {
+  return env.MAIL_SIMULATE === 'true' && env.DATA_SOURCE !== 'sheets';
+}
+
 export async function sendEmail(
   env: Env['Bindings'],
   email: OutboundEmail,
@@ -86,6 +96,27 @@ export async function sendEmail(
   if (to.length === 0) {
     console.warn(`[Mail] No usable recipient — dropped "${email.subject}".`);
     return { sent: false, reason: 'no-recipient' };
+  }
+
+  // Test portal: record it, exactly as it would have gone out, and report it
+  // sent so the workflow behaves as it does live. Nothing reaches Gmail.
+  if (mailSimulated(env)) {
+    try {
+      const store = env.BOARD_STORE.get(env.BOARD_STORE.idFromName(BOARD_STORE_ID));
+      await store.recordSimulatedMail({
+        at: new Date().toISOString(),
+        from: (env.MAIL_SENDER ?? '').trim(),
+        to,
+        cc,
+        subject: email.subject,
+        text: email.text,
+        html: email.html ?? null,
+      });
+      return { sent: true };
+    } catch (error) {
+      console.error(`[Mail·simulated] Could not record "${email.subject}"`, error);
+      return { sent: false, reason: 'failed', detail: error instanceof Error ? error.message : undefined };
+    }
   }
 
   let connection: MailConnection | null;

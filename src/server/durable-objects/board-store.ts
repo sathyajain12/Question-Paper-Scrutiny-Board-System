@@ -24,6 +24,7 @@
  */
 import { DurableObject } from 'cloudflare:workers';
 import type {
+  SimulatedEmail,
   AccessRemoval,
   FinalCopy,
   FolderLock,
@@ -576,6 +577,41 @@ export class BoardStore extends DurableObject<Env['Bindings']> {
   // The refresh token lets the Worker send as the office account. It lives
   // here, not in the workbook or a config file, and is never sent to a
   // browser — the status endpoint reports only who connected and when.
+
+  // ── Simulated mail (sample-data test portals only, MAIL_SIMULATE) ─────
+  // The table is made on first use, so a store that never simulates — the
+  // live portal's — never gets it.
+
+  private ensureOutbox(): void {
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS simulated_mail (
+        id   INTEGER PRIMARY KEY AUTOINCREMENT,
+        data TEXT NOT NULL
+      );
+    `);
+  }
+
+  recordSimulatedMail(mail: Omit<SimulatedEmail, 'id'>): void {
+    this.ensureOutbox();
+    this.sql.exec('INSERT INTO simulated_mail (data) VALUES (?)', JSON.stringify(mail));
+    // Keep the newest 500: a test portal, not an archive.
+    this.sql.exec('DELETE FROM simulated_mail WHERE id <= (SELECT MAX(id) - 500 FROM simulated_mail)');
+  }
+
+  simulatedMail(): SimulatedEmail[] {
+    this.ensureOutbox();
+    return this.sql
+      .exec('SELECT id, data FROM simulated_mail ORDER BY id DESC')
+      .toArray()
+      .map((r) => ({ ...(JSON.parse(String(r.data)) as Omit<SimulatedEmail, 'id'>), id: Number(r.id) }));
+  }
+
+  clearSimulatedMail(): number {
+    this.ensureOutbox();
+    const n = Number(this.sql.exec('SELECT COUNT(*) AS n FROM simulated_mail').one().n);
+    this.sql.exec('DELETE FROM simulated_mail');
+    return n;
+  }
 
   mailConnection(): MailConnection | null {
     const value = this.metaValue(META_MAIL_CONNECTION);

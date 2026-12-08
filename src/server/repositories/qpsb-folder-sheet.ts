@@ -10,7 +10,8 @@
  *   - a board the portal has progress for (anything past Not Submitted) gets
  *     its rows refreshed — one per nominated member, as before;
  *   - a board the portal has no progress for keeps its existing rows exactly;
- *   - existing row order is kept, new boards are added at the end.
+ *   - existing row order is kept, new boards are added at the end;
+ *   - rows with no Department (leftovers of a hand-cleared tab) are dropped.
  * Needs the service account to be an Editor on the workbook.
  *
  * Layout (one row per nominated member, board fields repeated):
@@ -64,8 +65,11 @@ export function mergeQpsbFolderRows(
   /** When the schedule was confirmed, per boardId — from the audit trail. */
   confirmedAt: Map<string, string> = new Map(),
 ): string[][] {
-  const current = existing.map(pad).filter((r) => r.some((c) => c.trim()));
   const dept = (r: string[]) => (r[0] ?? '').trim();
+  // A row with no Department is no board's row — typically what is left when
+  // someone clears the tab's first columns by hand. Dropped (and blanked by
+  // padToClear), so leftovers never push the real boards further down.
+  const current = existing.map(pad).filter((r) => dept(r) !== '');
 
   // Folder columns already recorded, per department — never overwritten.
   const recordedFolder = new Map<string, string[]>();

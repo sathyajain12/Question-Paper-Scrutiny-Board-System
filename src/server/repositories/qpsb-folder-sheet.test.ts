@@ -49,6 +49,15 @@ describe('mergeQpsbFolderRows', () => {
     expect(out).toEqual([[...untouched, ...Array(17 - untouched.length).fill('')]]);
   });
 
+  it('drops leftovers with no Department, so boards start at the top', () => {
+    // A tab cleared by hand in A–N only: the old dates in O–Q stay behind.
+    const leftover = Array<string>(14).fill('').concat(['2026-09-29', '2026-09-29 | 9:30 AM', '2026-09-28 18:44:50']);
+    const out = mergeQpsbFolderRows([leftover, leftover], [board('DUG-QPSB-BBA')], new Map());
+    expect(out.map((r) => r[0])).toEqual(['DUG-QPSB-BBA', 'DUG-QPSB-BBA']);
+    // …and the rows they occupied are written blank.
+    expect(padToClear(out, 2)).toHaveLength(2);
+  });
+
   it('keeps row order and adds new boards at the end', () => {
     const out = mergeQpsbFolderRows(
       [folderRow('DPG-QPSB-MDSC', 'M'), folderRow('DUG-QPSB-DPA', 'D')],

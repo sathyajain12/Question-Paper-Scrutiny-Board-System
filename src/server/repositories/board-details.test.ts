@@ -136,6 +136,11 @@ describe('setBoardDetails', () => {
     // 3:00 PM is an office-only slot: allowed here, not in the HoD's list.
     expect(setBoardDetailsSchema.safeParse({ ...ok, time: '3:00 PM' }).success).toBe(true);
     expect(confirmScheduleSchema.safeParse({ version: 1, dates: ['2026-09-29'], time: '3:00 PM', numberOfDays: 1 }).success).toBe(false);
+    // The HoD picks exactly one date — the start date.
+    const hod = { version: 1, dates: ['2026-09-29'], time: '9:30 AM', numberOfDays: 2 };
+    expect(confirmScheduleSchema.safeParse(hod).success).toBe(true);
+    expect(confirmScheduleSchema.safeParse({ ...hod, dates: [] }).success).toBe(false);
+    expect(confirmScheduleSchema.safeParse({ ...hod, dates: ['2026-09-29', '2026-09-30'] }).success).toBe(false);
     expect(setBoardDetailsSchema.safeParse({ ...ok, facultyEmails: ['a@x.in'] }).success).toBe(true);
     expect(setBoardDetailsSchema.safeParse({ ...ok, facultyEmails: [] }).success).toBe(false);
     expect(setBoardDetailsSchema.safeParse({ ...ok, campuses: ['Hyderabad'] }).success).toBe(false);
@@ -157,5 +162,28 @@ describe('sample data per exam session', () => {
 
     expect((await nov.getBoard(submitted.boardId))?.status).toBe('Approved');
     expect((await dec.getBoard(submitted.boardId))?.status).toBe('Submitted');
+  });
+});
+
+describe('blank sample data (FIXTURES_BLANK)', () => {
+  beforeEach(() => resetMockData());
+
+  it('starts every board Not Submitted with nothing chosen, courses kept', async () => {
+    const boards = await createMockRepo('blank-test', true).listBoards(admin);
+    expect(boards).toHaveLength(FIXTURE_BOARDS.length);
+    for (const b of boards) {
+      expect(b.status).toBe('NotSubmitted');
+      expect(b.members).toEqual([]);
+      expect(b.availableDates).toEqual([]);
+      expect(b.closed).toBe(false);
+      expect(b.version).toBe(1);
+    }
+    const detail = await createMockRepo('blank-test', true).getBoard(FIXTURE_BOARDS[0]!.boardId);
+    expect(detail?.courses).toEqual(FIXTURE_BOARDS[0]!.courses);
+  });
+
+  it('leaves the normal sample data alone', async () => {
+    const boards = await createMockRepo().listBoards(admin);
+    expect(boards.some((b) => b.status !== 'NotSubmitted')).toBe(true);
   });
 });

@@ -297,7 +297,7 @@ export function datesOffered(
     `Dear ${hodName},\n\n` +
     `The available session dates for the QPSB for ${boardLabel(board)} have been published:\n\n` +
     dates.map((d) => `  - ${formatDateWithDay(d)}`).join('\n') +
-    `\n\nPlease log in and select the most suitable date and start time.\n\n${linkLine(portalUrl)}` +
+    `\n\nPlease log in and select one start date and the start time.\n\n${linkLine(portalUrl)}` +
     `Regards,\n${SIGN_OFF}`;
 
   const html = layout(
@@ -316,7 +316,7 @@ export function datesOffered(
             .join('') +
           '</ul>',
       ) +
-      '<p style="margin:0 0 20px;">Please log in and select the most suitable date(s) and ' +
+      '<p style="margin:0 0 20px;">Please log in and select one start date and the ' +
       'start time for convening the QPSB.</p>' +
       linkButton(portalUrl, 'Select Session Date') +
       signOffHtml(),
@@ -361,7 +361,7 @@ export function scheduleConfirmed(
     `<p style="margin:0 0 16px;"><strong>${escapeHtml(hodName)}</strong> has confirmed the QPSB ` +
       `session schedule for <strong>${escapeHtml(boardLabel(board))}</strong>.</p>` +
       infoBox(
-        '<strong>Confirmed Date(s):</strong><ul style="margin:6px 0 4px; padding-left:20px;">' +
+        `<strong>${dates.length === 1 ? 'Start Date' : 'Confirmed Date(s)'}:</strong><ul style="margin:6px 0 4px; padding-left:20px;">` +
           dates
             .map((d) => `<li style="margin:4px 0;">${escapeHtml(formatDateWithDay(d))}</li>`)
             .join('') +
