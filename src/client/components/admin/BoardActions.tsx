@@ -258,7 +258,7 @@ function ApproveOrReject({ board }: { board: BoardSummary }) {
 function OfferDates({ board }: { board: BoardSummary }) {
   const offer = useOfferDates(board.boardId);
   const supplementary = useActiveExamSession()?.supplementary;
-  // One slot for a small supplementary board, two for a larger one, else four.
+  // Three slots for a small supplementary board, two for a larger one, else four.
   const slots = maxOfferedDates(board.courseCount, supplementary);
   const [dates, setDates] = useState<string[]>(() => Array<string>(MAX_OFFERED_DATES).fill(''));
 

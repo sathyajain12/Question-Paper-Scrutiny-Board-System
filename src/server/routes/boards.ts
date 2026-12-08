@@ -257,8 +257,8 @@ boards.post(
     const { dates, version } = c.req.valid('json');
     const repo = await getRepo(c.env);
 
-    // In a supplementary: one date for a board of up to three courses, two
-    // for a larger one (board-days.ts).
+    // In a supplementary: up to three dates for a board of up to three
+    // courses, two for a larger one (board-days.ts).
     const current = await repo.getBoard(c.req.param('boardId'));
     const max = maxOfferedDates(current?.courses.length ?? 0, c.get('examSession')?.supplementary);
     if (dates.length > max) {

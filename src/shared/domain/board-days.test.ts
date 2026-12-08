@@ -20,9 +20,9 @@ describe('fixedNumberOfDays', () => {
 });
 
 describe('maxOfferedDates', () => {
-  it('offers one date to a small supplementary board and two to a larger one', () => {
-    expect(maxOfferedDates(2, true)).toBe(1);
-    expect(maxOfferedDates(3, true)).toBe(1);
+  it('offers up to three dates to a small supplementary board and two to a larger one', () => {
+    expect(maxOfferedDates(2, true)).toBe(3);
+    expect(maxOfferedDates(3, true)).toBe(3);
     expect(maxOfferedDates(4, true)).toBe(2);
   });
 

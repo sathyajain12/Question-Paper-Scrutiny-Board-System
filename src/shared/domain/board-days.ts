@@ -25,13 +25,13 @@ export function dayOptions(supplementary: boolean | undefined): readonly number[
 export const MAX_OFFERED_DATES = 4;
 
 /**
- * How many dates the office may offer this board: in a supplementary, one
- * for a board of up to three courses and two for a larger one; four
- * otherwise.
+ * How many dates the office may offer this board: in a supplementary, up to
+ * three for a board of up to three courses and two for a larger one; four
+ * otherwise. The HoD then chooses one of them as the start date.
  */
 export function maxOfferedDates(courseCount: number, supplementary: boolean | undefined): number {
   if (!supplementary) return MAX_OFFERED_DATES;
-  return courseCount <= ONE_DAY_MAX_COURSES ? 1 : 2;
+  return courseCount <= ONE_DAY_MAX_COURSES ? 3 : 2;
 }
 
 /**
