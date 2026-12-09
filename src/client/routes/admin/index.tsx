@@ -19,6 +19,7 @@ import { BoardDrawer } from '@/components/admin/BoardDrawer';
 import { BoardRow } from '@/components/admin/BoardRow';
 import { DeadlineReminders } from '@/components/admin/DeadlineReminders';
 import { SummaryCards, type AdminFilter } from '@/components/admin/SummaryCards';
+import { SupplementaryWarning } from '@/components/admin/SupplementaryWarning';
 import { EmptyState, ErrorState } from '@/components/ui/states';
 import { useBoards } from '@/lib/hooks';
 
@@ -74,6 +75,8 @@ export default function AdminPage() {
       <p className="mt-1 text-sm text-slate-500">
         Board constitution status and session scheduling.
       </p>
+
+      <SupplementaryWarning />
 
       {isPending && <AdminSkeleton />}
       {error && <ErrorState error={error} />}
