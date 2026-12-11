@@ -485,6 +485,13 @@ export interface ExamSession {
   finalCopyFolderId: string;
   /** Folder of blueprint spreadsheets. Blank: no Blueprint column. */
   blueprintFolderId: string;
+  /**
+   * Template folder for creating board folders: the documents copied into
+   * every board folder, and a "5) QPSB-Instructions and Guidelines for
+   * Reference" subfolder whose files are copied into each board's. Blank or
+   * absent (sessions saved before it existed): folders only.
+   */
+  templateFolderId?: string;
   /** Sheet1 column naming each course's board. Usually "QPSB". */
   qpsbColumn: string;
   /**
@@ -502,6 +509,45 @@ export interface ExamSession {
   createdBy: string;
   updatedAt: string | null;
   updatedBy: string | null;
+}
+
+/** One board in a "Create board folders" run (server/folder-access/board-folders.ts). */
+export interface BoardFolderResult {
+  department: string;
+  folderId: string | null;
+  folderName: string | null;
+  createdTime: string | null;
+  /** The board folder itself was made by this run. */
+  created: boolean;
+  /** Folders, files and documents this run added inside it. */
+  added: number;
+  /** What was put right, e.g. a duplicate Final Submission folder. */
+  repaired: string[];
+  /** Why the board could not be completed; null when it was. */
+  problem: string | null;
+  /** All of its work is done (or it stopped on a problem). */
+  finished: boolean;
+}
+
+/** A session's "Create board folders" run, as the Exam Sessions page shows it. */
+export interface BoardFolderRun {
+  status: 'running' | 'done' | 'failed';
+  startedAt: string;
+  startedBy: string;
+  finishedAt: string | null;
+  /** Why the whole run stopped (status failed). */
+  error: string | null;
+  boards: BoardFolderResult[];
+  /** Things the admin should know that are not about one board. */
+  notes: string[];
+  /** Recording the folders in the workbook's QPSB_Folder tab, once done. */
+  sheet: { added: number; filled: number; differing: string[]; error: string | null } | null;
+}
+
+export interface BoardFoldersResponse {
+  run: BoardFolderRun | null;
+  /** The session has a template folder, so documents and guidelines are copied too. */
+  templateFolderSet: boolean;
 }
 
 export interface SessionsResponse {

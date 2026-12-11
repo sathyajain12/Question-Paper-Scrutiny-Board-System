@@ -38,6 +38,9 @@ export interface DriveItem {
   id: string;
   name: string;
   mimeType: string;
+  createdTime?: string;
+  /** For a shortcut: the file it points to. */
+  targetId?: string;
 }
 
 /** The handful of Drive calls the copy needs — a fake stands in for tests. */
@@ -48,14 +51,31 @@ export interface CopyDrive {
   trash(id: string): Promise<void>;
 }
 
+/** What creating board folders needs on top (board-folders.ts). */
+export interface BuildDrive extends CopyDrive {
+  rename(id: string, name: string): Promise<void>;
+  /** A new, empty Google Doc. */
+  createDoc(name: string, parentId: string): Promise<void>;
+}
+
+/** A refused Drive call, with Google's status — 429 and 5xx are worth retrying. */
+export class DriveCallError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
 /** Drive as the office account (eddrsmaster@): everything it creates, it owns. */
-export function officeDrive(token: string): CopyDrive {
+export function officeDrive(token: string): BuildDrive {
   const headers = { Authorization: `Bearer ${token}` };
   async function call<T>(url: string, init?: RequestInit): Promise<T> {
     const res = await fetch(url, { ...init, headers: { ...headers, ...(init?.headers ?? {}) } });
     if (!res.ok) {
       const body = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
-      throw new Error(body.error?.message ?? `Google Drive answered ${res.status}`);
+      throw new DriveCallError(body.error?.message ?? `Google Drive answered ${res.status}`, res.status);
     }
     return (await res.json().catch(() => ({}))) as T;
   }
@@ -72,16 +92,34 @@ export function officeDrive(token: string): CopyDrive {
       do {
         const url = new URL(DRIVE_API);
         url.searchParams.set('q', `'${folderId.replace(/'/g, "\\'")}' in parents and trashed = false`);
-        url.searchParams.set('fields', 'files(id,name,mimeType),nextPageToken');
+        url.searchParams.set('fields', 'files(id,name,mimeType,createdTime,shortcutDetails(targetId)),nextPageToken');
         url.searchParams.set('pageSize', '1000');
         url.searchParams.set('supportsAllDrives', 'true');
         url.searchParams.set('includeItemsFromAllDrives', 'true');
         if (pageToken) url.searchParams.set('pageToken', pageToken);
-        const page = await call<{ files?: DriveItem[]; nextPageToken?: string }>(url.toString());
-        items.push(...(page.files ?? []));
+        const page = await call<{
+          files?: (DriveItem & { shortcutDetails?: { targetId?: string } })[];
+          nextPageToken?: string;
+        }>(url.toString());
+        for (const { shortcutDetails, ...item } of page.files ?? []) {
+          items.push(shortcutDetails?.targetId ? { ...item, targetId: shortcutDetails.targetId } : item);
+        }
         pageToken = page.nextPageToken;
       } while (pageToken);
       return items;
+    },
+    async rename(id, name) {
+      await call(`${DRIVE_API}/${id}?supportsAllDrives=true&fields=id`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }),
+      });
+    },
+    async createDoc(name, parentId) {
+      await call(
+        `${DRIVE_API}?supportsAllDrives=true&fields=id`,
+        json({ name, mimeType: 'application/vnd.google-apps.document', parents: [parentId] }),
+      );
     },
     async createFolder(name, parentId) {
       const made = await call<{ id: string }>(
@@ -149,7 +187,7 @@ export async function copyStep(
     used += 1;
     const source = matchFolder(inBoard, POST_QPSB_PARENT_FOLDER);
     if (!source) {
-      throw new Error(`No "5) ${POST_QPSB_PARENT_FOLDER}" folder was found in the ${job.boardName} board folder.`);
+      throw new Error(`No "${POST_QPSB_PARENT_FOLDER}" folder was found in the ${job.boardName} board folder.`);
     }
     // Replace: an earlier copy of this board goes to the trash first.
     const existing = (await drive.list(job.officeFolderId)).filter(

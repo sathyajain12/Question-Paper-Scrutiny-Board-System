@@ -8,6 +8,7 @@ import type {
   AccessLogRow,
   ActiveNomination,
   BoardDetail,
+  BoardFoldersResponse,
   BlueprintStatus,
   BoardSummary,
   CheckResult,
@@ -736,3 +737,24 @@ export const useMakeSessionCurrent = () =>
   useSessionMutation((id: string) =>
     api.post<SessionsResponse>(`/sessions/${encodeURIComponent(id)}/current`),
   );
+
+/**
+ * Admin: the active session's "Create board folders" run. Polled while it is
+ * running, so the progress moves without a reload.
+ */
+export function useBoardFolders() {
+  return useQuery({
+    queryKey: ['board-folders'],
+    queryFn: () => api.get<BoardFoldersResponse>('/board-folders'),
+    refetchInterval: (query) => (query.state.data?.run?.status === 'running' ? 2000 : false),
+  });
+}
+
+/** Admin: start creating the active session's board folders in Drive. Shares nothing, emails no one. */
+export function useStartBoardFolders() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.post<BoardFoldersResponse>('/board-folders'),
+    onSuccess: (data) => queryClient.setQueryData(['board-folders'], data),
+  });
+}

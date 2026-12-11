@@ -2,6 +2,7 @@ import type { ExamSession, SessionUser } from '@shared/types';
 import type { AccessList } from './durable-objects/access-list';
 import type { BoardStore } from './durable-objects/board-store';
 import type { FinalCopyJob } from './durable-objects/final-copy-job';
+import type { BoardFolderJob } from './durable-objects/board-folder-job';
 
 /** Bindings declared in wrangler.jsonc, plus per-request context. */
 export interface Env {
@@ -17,6 +18,8 @@ export interface Env {
     BOARD_STORE: DurableObjectNamespace<BoardStore>;
     /** One per board: its final-submission copy, run in batches. */
     FINAL_COPY_JOB: DurableObjectNamespace<FinalCopyJob>;
+    /** One per exam session: "Create board folders", run in batches. */
+    BOARD_FOLDER_JOB: DurableObjectNamespace<BoardFolderJob>;
 
     // vars
     /**

@@ -21,6 +21,7 @@ import {
 } from '@shared/schemas/session';
 import { ONE_DAY_MAX_COURSES, SUPPLEMENTARY_MAX_DAYS } from '@shared/domain/board-days';
 import { Button } from '@/components/ui/Button';
+import { BoardFolders } from '@/components/admin/BoardFolders';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/states';
 import { formatDateLong } from '@/lib/format';
 import {
@@ -42,6 +43,7 @@ const EMPTY: SessionFieldsInput = {
   driveRootFolderId: '',
   finalCopyFolderId: '',
   blueprintFolderId: '',
+  templateFolderId: '',
   qpsbColumn: 'QPSB',
   supplementary: false,
 };
@@ -137,6 +139,11 @@ export default function SessionsPage() {
                               ) : (
                                 <li className="text-slate-400">No blueprints</li>
                               )}
+                              {s.templateFolderId ? (
+                                <LinkItem href={folderUrl(s.templateFolderId)} label="Template folder" />
+                              ) : (
+                                <li className="text-slate-400">No template folder</li>
+                              )}
                               {s.supplementary && (
                                 <li className="text-slate-500">
                                   Supplementary — boards of up to {ONE_DAY_MAX_COURSES} courses get 1 day, the rest at most {SUPPLEMENTARY_MAX_DAYS}
@@ -226,6 +233,12 @@ export default function SessionsPage() {
             )}
           </section>
 
+          {(() => {
+            // Board folders are made in the session being worked in.
+            const active = data.sessions.find((s) => s.id === data.activeId);
+            return active && !active.archived ? <BoardFolders session={active} /> : null;
+          })()}
+
           <SessionForm
             key={editing?.id ?? 'new'}
             editing={editing}
@@ -273,7 +286,9 @@ function SessionForm({
 }) {
   const create = useCreateSession();
   const update = useUpdateSession();
-  const [fields, setFields] = useState<SessionFieldsInput>(editing ? { ...editing } : EMPTY);
+  const [fields, setFields] = useState<SessionFieldsInput>(
+    editing ? { ...editing, templateFolderId: editing.templateFolderId ?? '' } : EMPTY,
+  );
   const [makeCurrent, setMakeCurrent] = useState(true);
   const [archived, setArchived] = useState(editing?.archived ?? false);
   // Checked here first, with the same schema the server uses, so a mistake
@@ -325,7 +340,7 @@ function SessionForm({
       <p className="mt-1 mb-3 max-w-3xl text-sm text-slate-500">
         Paste links or ids. The workbook needs the same Sheet1 layout as before, and the portal’s
         service account must be able to open it (Editor, for the QPSB_Folder copy) and the Drive
-        folders. The workbook’s QPSB_Folder tab must list this session’s board folders.
+        folders. Board folders can be created from this page once the session is saved.
       </p>
 
       <form onSubmit={submit} className="grid max-w-3xl gap-4 rounded-lg border border-slate-200 bg-white p-5 sm:grid-cols-2">
@@ -355,6 +370,13 @@ function SessionForm({
             (blank: no blueprints — Blueprint Management is hidden, e.g. supplementary)
           </span>
           <input className={INPUT} value={fields.blueprintFolderId} onChange={set('blueprintFolderId')} />
+        </label>
+        <label className="text-xs font-semibold text-slate-600">
+          Template folder{' '}
+          <span className="font-normal text-slate-400">
+            (for Create board folders — templates, and a “5) QPSB-Instructions…” subfolder of guidelines)
+          </span>
+          <input className={INPUT} value={fields.templateFolderId} onChange={set('templateFolderId')} placeholder="https://drive.google.com/drive/folders/…" />
         </label>
         <label className="text-xs font-semibold text-slate-600">
           Sheet1 column naming each board

@@ -145,6 +145,62 @@ export function mergeQpsbFolderRows(
   return out;
 }
 
+/** A board folder made or found by "Create board folders" (folder-access/board-folders.ts). */
+export interface CreatedBoardFolder {
+  department: string;
+  degreeShort: string;
+  id: string;
+  name: string;
+  createdTime: string | null;
+}
+
+/** Column D holds an id; a pasted folder link counts as its id. */
+const folderIdOf = (cell: string) => cell.trim().replace(/^.*\/folders\/([\w-]+).*$/, '$1');
+
+/**
+ * Records board folders in the tab, as the Apps Script did — but never over
+ * anything already there:
+ *   - a board's rows with blank folder columns (C–F) get them filled;
+ *   - a board with no row at all gets one (Department, Degree, folder columns);
+ *   - folder columns already filled are kept. If they name a different
+ *     folder, the board is listed in `differing` for the admin to look at.
+ * Everything else in the tab is kept as it is.
+ */
+export function withBoardFolderRows(
+  existing: string[][],
+  folders: CreatedBoardFolder[],
+): { rows: string[][]; added: number; filled: number; differing: string[] } {
+  const dept = (r: string[]) => (r[0] ?? '').trim();
+  const rows = existing.map(pad).filter((r) => dept(r) !== '');
+  const byDept = new Map(folders.map((f) => [f.department, f]));
+  const columns = (f: CreatedBoardFolder) => [
+    f.name,
+    f.id,
+    `https://drive.google.com/drive/folders/${f.id}`,
+    istTimestamp(f.createdTime),
+  ];
+
+  const seen = new Set<string>();
+  const filled = new Set<string>();
+  const differing = new Set<string>();
+  for (const r of rows) {
+    const f = byDept.get(dept(r));
+    if (!f) continue;
+    seen.add(f.department);
+    if (r.slice(2, 6).every((c) => !c.trim())) {
+      r.splice(2, 4, ...columns(f));
+      filled.add(f.department);
+    } else if (folderIdOf(r[3] ?? '') !== f.id) {
+      differing.add(f.department);
+    }
+  }
+
+  const missing = folders.filter((f) => !seen.has(f.department)).sort((a, b) => a.department.localeCompare(b.department));
+  for (const f of missing) rows.push(pad([f.department, f.degreeShort, ...columns(f)]));
+
+  return { rows, added: missing.length, filled: filled.size, differing: [...differing].sort() };
+}
+
 /**
  * Rows to write over A2:Q so the tab ends up holding exactly `rows`: the new
  * rows, then blank rows covering whatever was there before, so nothing stale

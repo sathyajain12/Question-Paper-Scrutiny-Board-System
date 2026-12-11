@@ -23,6 +23,7 @@ import downloadRoutes from './routes/downloads';
 import supportRoutes from './routes/support';
 import emailPreviewRoutes from './routes/email-preview';
 import demoAuthRoutes from './routes/demo-auth';
+import boardFolderRoutes from './routes/board-folders';
 import accessRoutes from './routes/access';
 import mailRoutes from './routes/mail';
 import outboxRoutes from './routes/outbox';
@@ -91,6 +92,7 @@ app.route('/api/access', accessRoutes);
 app.route('/api/mail', mailRoutes);
 app.route('/api/outbox', outboxRoutes);
 app.route('/api/blueprints', blueprintRoutes);
+app.route('/api/board-folders', boardFolderRoutes);
 
 app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404));
 
@@ -166,3 +168,4 @@ export { SupportChat } from './durable-objects/support-chat';
 export { AccessList } from './durable-objects/access-list';
 export { BoardStore } from './durable-objects/board-store';
 export { FinalCopyJob } from './durable-objects/final-copy-job';
+export { BoardFolderJob } from './durable-objects/board-folder-job';

@@ -53,6 +53,30 @@ export const POST_QPSB_FOLDERS: FolderSpec[] = [
   { key: 'pdfMaster', folderName: 'PDF Master', label: 'PDF Master', required: true },
 ];
 
+/*
+ * A board folder as the portal creates it (Exam Sessions → Create board
+ * folders; server/folder-access/board-folders.ts):
+ *
+ *   DUG-QPSB-ECON/
+ *     1) Raw QP   2) Formatted QP   3) Raw Synopsis
+ *     4) Final Submission - Folder for online QPSB/  (the four POST_QPSB_FOLDERS)
+ *     5) QPSB-Instructions and Guidelines for Reference/  (copied guidelines)
+ *     the session's template documents, and a blank "7) Change Required"
+ *
+ * Existing folders are matched ignoring the number and case, like every other
+ * lookup, so a folder numbered differently is kept rather than duplicated.
+ */
+export const FINAL_SUBMISSION_FOLDER = `4) ${POST_QPSB_PARENT_FOLDER}`;
+export const GUIDELINES_FOLDER = '5) QPSB-Instructions and Guidelines for Reference';
+export const BOARD_SUBFOLDERS = [
+  '1) Raw QP',
+  '2) Formatted QP',
+  '3) Raw Synopsis',
+  FINAL_SUBMISSION_FOLDER,
+  GUIDELINES_FOLDER,
+];
+export const CHANGE_REQUIRED_DOC = '7) Change Required';
+
 export type CheckType = 'pre' | 'post';
 
 export function foldersFor(type: CheckType): FolderSpec[] {

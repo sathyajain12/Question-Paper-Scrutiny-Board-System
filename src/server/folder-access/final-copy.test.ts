@@ -99,7 +99,7 @@ describe('copyFinalSubmission', () => {
   it('says so clearly when the board has no "5) Final Submission" folder', async () => {
     const { drive } = fakeDrive(BOARD_FOLDER.filter((i) => i.parent !== 'final' && i.id !== 'final'));
     await expect(copyFinalSubmission(drive, 'board', 'office', 'DUG-QPSB-ECON')).rejects.toThrow(
-      /No "5\) Final Submission - Folder for online QPSB" folder was found in the DUG-QPSB-ECON board folder/,
+      /No "Final Submission - Folder for online QPSB" folder was found in the DUG-QPSB-ECON board folder/,
     );
   });
 });

@@ -1,0 +1,687 @@
+
+const FOLDER_GEN = {
+  ROOT_FOLDER_ID:     '1Rlhox4_Ef5ExfJ8JergHtjPojePF4vQd',
+  TEMPLATE_FOLDER_ID: '16r0r38vch28gTEWK0u1mHPyIOxp21cAw',
+
+  SPREADSHEET_ID: '1b7Nwj7xYYGU4h8Vr_Rcgq9XFiS0xmZQZYoNpXwf-ElY',
+  COURSES_SHEET:  'Sheet1',
+  FOLDER_SHEET:   'QPSB_Folder',
+  HOD_SHEET:      'HoD_Mapping',
+  CONFIG_SHEET:   'App_Config',
+
+  SUBFOLDERS: [
+    '1) Raw QP',
+    '2) Formatted QP',
+    '3) Raw Synopsis',
+    '4) Final Submission - Folder for online QPSB',
+    '5) QPSB-Instructions and Guidelines for Reference'
+  ],
+
+  FINAL_SUBMISSION_FOLDER:      '6) Final Submission - Folder for online QPSB',
+  FINAL_SUBMISSION_LEGACY_NAME: 'Final Submission - Folder for online QPSB',
+  FINAL_SUBMISSION_SUBS: ['Word track', 'Word Master', 'PDF Master', 'Final Synopsis'],
+
+  CHANGE_REQUIRED_DOC: '7) Change Required',
+
+  GENERATE_DOCS:   true,
+  // true  → trash and rebuild every generated document (use after editing a template)
+  // false → leave existing documents untouched
+  REGENERATE_DOCS: false,
+
+  WRITE_TO_SHEET: true,   // portal reads folder IDs from QPSB_Folder
+
+  TIMEZONE:       'Asia/Kolkata',
+  TIME_BUDGET_MS: 5 * 60 * 1000,   // stop before Apps Script's 6-min limit; re-run to continue
+  THROTTLE_MS:    300
+};
+
+// Sheet1 columns (0-based)
+const FG_COURSE = { PROGRAMME: 0, CODE: 1, TITLE: 2, TYPE: 3, ESE_MAX: 7, QPSB: 31 };
+
+// QPSB_Folder columns (0-based) — must match BC in the main project
+const FG_COL = {
+  DEPARTMENT: 0, DEGREE: 1, FOLDER_NAME: 2, FOLDER_ID: 3, FOLDER_URL: 4, DATE_CREATED: 5,
+  FACULTY_NAME: 6, FACULTY_EMAIL: 7
+};
+const FG_SHEET_WIDTH  = 17;
+const FG_SHEET_HEADER = [
+  'Department', 'Degree', 'Folder Name', 'Folder ID', 'Folder URL', 'Date Created',
+  'Faculty Name', 'Faculty Email', 'Selected By', 'Submission Time', 'Status',
+  'Action By', 'Action Time', 'Rejection Reason', 'Available Dates',
+  'Selected Date', 'Date Confirmed Time'
+];
+
+
+// ── Entry points (select one and click Run) ──────────────────────
+
+function generateAllQPSBFolders() {
+  return generateQPSBFolders_(null);
+}
+
+function generateQPSBFoldersForDepts() {
+  return generateQPSBFolders_([
+    'DUG-QPSB-COMM'
+  ]);
+}
+
+
+// ── Core ─────────────────────────────────────────────────────────
+
+function generateQPSBFolders_(onlyDepts) {
+  var started = Date.now();
+  var stats = { departments: 0, deptCreated: 0, deptExisting: 0, subfoldersCreated: 0,
+                docsCreated: 0, sheetUpdated: 0, sheetAppended: 0,
+                failed: [], skippedForTime: [] };
+
+  try {
+    var ctx  = fgBuildContext_();
+    var keys = Object.keys(ctx.depts).sort();
+
+    if (onlyDepts && onlyDepts.length) {
+      var wanted = {};
+      onlyDepts.forEach(function(d) { wanted[d.trim()] = true; });
+      Object.keys(wanted).forEach(function(d) {
+        if (!ctx.depts[d]) Logger.log('WARNING: "' + d + '" not found in ' + FOLDER_GEN.COURSES_SHEET + ' — skipped.');
+      });
+      keys = keys.filter(function(k) { return wanted[k]; });
+    }
+
+    if (!keys.length) { Logger.log('No departments to process.'); return stats; }
+    Logger.log('Departments to process: ' + keys.length + ' | templates: ' + ctx.templates.length);
+
+    var root = DriveApp.getFolderById(FOLDER_GEN.ROOT_FOLDER_ID);
+
+    for (var i = 0; i < keys.length; i++) {
+      var dept   = keys[i];
+      var degree = ctx.depts[dept];
+
+      if (Date.now() - started > FOLDER_GEN.TIME_BUDGET_MS) {
+        stats.skippedForTime = keys.slice(i);
+        Logger.log('TIME BUDGET REACHED — ' + stats.skippedForTime.length +
+                   ' department(s) left. Run again to continue (completed work is skipped).');
+        break;
+      }
+
+      try {
+        var res = fgEnsureDeptTree_(root, dept);
+        stats.departments++;
+        if (res.deptCreated) stats.deptCreated++; else stats.deptExisting++;
+        stats.subfoldersCreated += res.subfoldersCreated;
+
+        var docs = 0;
+        if (FOLDER_GEN.GENERATE_DOCS) {
+          docs = fgEnsureDeptDocs_(res.folder, dept, degree, ctx);
+          stats.docsCreated += docs;
+        }
+
+        if (FOLDER_GEN.WRITE_TO_SHEET) {
+          var action = fgUpsertSheetRow_(ctx, dept, degree, res.folder, res.deptCreated);
+          if (action === 'updated')  stats.sheetUpdated++;
+          if (action === 'appended') stats.sheetAppended++;
+        }
+
+        Logger.log((res.deptCreated ? 'CREATED  ' : 'EXISTS   ') + dept + ' (' + degree + ')' +
+                   ' — new subfolders: ' + res.subfoldersCreated + ', new docs: ' + docs);
+      } catch (e) {
+        stats.failed.push(dept + ': ' + e.message);
+        Logger.log('FAILED   ' + dept + ' — ' + e.message);
+      }
+    }
+
+    SpreadsheetApp.flush();
+  } catch (e) {
+    Logger.log('FATAL: ' + e.message + '\n' + e.stack);
+    stats.failed.push('FATAL: ' + e.message);
+  }
+
+  Logger.log('════ SUMMARY ════\n' + JSON.stringify(stats, null, 2));
+  return stats;
+}
+
+
+// ── Context: every sheet/folder read happens once here ───────────
+
+function fgBuildContext_() {
+  var ss = SpreadsheetApp.openById(FOLDER_GEN.SPREADSHEET_ID);
+
+  // Sheet1 → courses + departments
+  var courseSheet = ss.getSheetByName(FOLDER_GEN.COURSES_SHEET);
+  if (!courseSheet) throw new Error('Sheet "' + FOLDER_GEN.COURSES_SHEET + '" not found');
+  var courseRows = courseSheet.getDataRange().getValues().slice(1);
+
+  var depts = {};
+  courseRows.forEach(function(row) {
+    var q = row[FG_COURSE.QPSB];
+    if (!q) return;
+    var qs = q.toString().trim();
+    var degree = fgDegreeFromQPSB_(qs);
+    if (degree !== 'Unknown') depts[qs] = degree;
+  });
+
+  // QPSB_Folder → row index + board members
+  var folderSheet = ss.getSheetByName(FOLDER_GEN.FOLDER_SHEET);
+  if (!folderSheet) {
+    folderSheet = ss.insertSheet(FOLDER_GEN.FOLDER_SHEET);
+    folderSheet.getRange(1, 1, 1, FG_SHEET_WIDTH).setValues([FG_SHEET_HEADER]);
+  }
+  var folderData = folderSheet.getDataRange().getValues();
+  var rowIndex = {}, boardMembers = {};
+  for (var r = 1; r < folderData.length; r++) {
+    var d = folderData[r][FG_COL.DEPARTMENT] ? folderData[r][FG_COL.DEPARTMENT].toString().trim() : '';
+    if (!d) continue;
+    var deg = folderData[r][FG_COL.DEGREE] ? folderData[r][FG_COL.DEGREE].toString().trim() : '';
+    var key = fgRowKey_(d, deg);
+    (rowIndex[key] = rowIndex[key] || []).push({
+      rowNum:   r + 1,
+      folderId: folderData[r][FG_COL.FOLDER_ID] ? folderData[r][FG_COL.FOLDER_ID].toString().trim() : ''
+    });
+    var name  = folderData[r][FG_COL.FACULTY_NAME]  ? folderData[r][FG_COL.FACULTY_NAME].toString().trim()  : '';
+    var email = folderData[r][FG_COL.FACULTY_EMAIL] ? folderData[r][FG_COL.FACULTY_EMAIL].toString().trim().toLowerCase() : '';
+    if (name) (boardMembers[key] = boardMembers[key] || []).push({ name: name, email: email });
+  }
+
+  return {
+    ss:           ss,
+    courseRows:   courseRows,
+    depts:        depts,
+    folderSheet:  folderSheet,
+    rowIndex:     rowIndex,
+    boardMembers: boardMembers,
+    hod:          fgLoadHoDByDept_(ss),
+    appConfig:    fgLoadAppConfig_(ss),
+    templates:    FOLDER_GEN.GENERATE_DOCS ? fgLoadTemplates_() : []
+  };
+}
+
+/** { dept: { email, name, programme } } from HoD_Mapping (email | name | qpsb | programme). */
+function fgLoadHoDByDept_(ss) {
+  var out = {};
+  var sheet = ss.getSheetByName(FOLDER_GEN.HOD_SHEET);
+  if (!sheet) { Logger.log('WARNING: ' + FOLDER_GEN.HOD_SHEET + ' not found — chairperson will stay blank.'); return out; }
+  sheet.getDataRange().getValues().slice(1).forEach(function(row) {
+    var email = row[0] ? row[0].toString().trim().toLowerCase() : '';
+    var name  = row[1] ? row[1].toString().trim() : '';
+    var qpsb  = row[2] ? row[2].toString().trim() : '';
+    var prog  = row[3] ? row[3].toString().trim() : '';
+    if (!email || !qpsb || out[qpsb]) return;
+    out[qpsb] = { email: email, name: name, programme: prog };
+  });
+  return out;
+}
+
+function fgLoadAppConfig_(ss) {
+  var out = {};
+  var sheet = ss.getSheetByName(FOLDER_GEN.CONFIG_SHEET);
+  if (!sheet) return out;
+  sheet.getDataRange().getValues().forEach(function(row) {
+    if (row[0]) out[row[0].toString().trim()] = row[1] ? row[1].toString() : '';
+  });
+  return out;
+}
+
+/** Files directly inside the template folder (subfolders ignored). */
+function fgLoadTemplates_() {
+  var list = [];
+  var it = DriveApp.getFolderById(FOLDER_GEN.TEMPLATE_FOLDER_ID).getFiles();
+  while (it.hasNext()) {
+    var f = it.next();
+    if (f.isTrashed()) continue;
+    var kind = fgTemplateKind_(f.getName());
+    if (kind === 'change') continue;   // Change Required is created blank, not copied
+    list.push({ id: f.getId(), name: f.getName(), mimeType: f.getMimeType(), kind: kind });
+  }
+  list.forEach(function(t) { Logger.log('Template: [' + t.kind + '] ' + t.name); });
+  return list;
+}
+
+function fgTemplateKind_(name) {
+  var n = name.toLowerCase();
+  if (n.indexOf('scrutiny report') !== -1 || n.indexOf('124') !== -1) return 'report';
+  if (n.indexOf('covering letter') !== -1 || n.indexOf('126') !== -1) return 'covering';
+  if (n.indexOf('change required') !== -1)                             return 'change';
+  if (n.indexOf('blueprint') !== -1)                                   return 'blueprint';
+  return 'plain';
+}
+
+
+// ── Folder tree ──────────────────────────────────────────────────
+
+function fgEnsureFolder_(parent, name) {
+  var it = parent.getFoldersByName(name);
+  while (it.hasNext()) {
+    var f = it.next();
+    if (!f.isTrashed()) return { folder: f, created: false };
+  }
+  var created = parent.createFolder(name);
+  Utilities.sleep(FOLDER_GEN.THROTTLE_MS);
+  return { folder: created, created: true };
+}
+
+function fgEnsureDeptTree_(root, dept) {
+  var deptRes     = fgEnsureFolder_(root, dept);
+  var deptFolder  = deptRes.folder;
+  var created     = 0;
+  var guideFolder = null;
+
+  FOLDER_GEN.SUBFOLDERS.forEach(function(name) {
+    if (name === FOLDER_GEN.FINAL_SUBMISSION_FOLDER &&
+        deptFolder.getFoldersByName(FOLDER_GEN.FINAL_SUBMISSION_LEGACY_NAME).hasNext()) return;
+    var r = fgEnsureFolder_(deptFolder, name);
+    if (r.created) created++;
+    if (name === FOLDER_GEN.SUBFOLDERS[4]) guideFolder = r.folder;   // folder 5
+  });
+
+  var finalFolder = fgGetFinalSubmissionFolder_(deptFolder);
+  FOLDER_GEN.FINAL_SUBMISSION_SUBS.forEach(function(name) {
+    if (fgEnsureFolder_(finalFolder, name).created) created++;
+  });
+
+  if (guideFolder) {
+    var n = fgCopyGuidelines_(guideFolder);
+    Logger.log('  Folder 5: ' + n + ' file(s) copied');
+  }
+
+  return { folder: deptFolder, deptCreated: deptRes.created, subfoldersCreated: created };
+}
+
+
+// Source file list is read once per run and reused for every department.
+var FG_GUIDE_SRC_ = null;
+
+function fgCopyGuidelines_(dest) {
+  if (FG_GUIDE_SRC_ === null) {
+    FG_GUIDE_SRC_ = [];
+    var tpl = DriveApp.getFolderById(FOLDER_GEN.TEMPLATE_FOLDER_ID);
+    var it  = tpl.getFoldersByName(FOLDER_GEN.SUBFOLDERS[4]);
+    if (!it.hasNext()) {
+      Logger.log('WARNING: subfolder "' + FOLDER_GEN.SUBFOLDERS[4] + '" not found in template folder — folder 5 left empty.');
+    } else {
+      var files = it.next().getFiles();
+      while (files.hasNext()) {
+        var f = files.next();
+        if (f.isTrashed()) continue;
+        var id = f.getId();
+        if (f.getMimeType() === 'application/vnd.google-apps.shortcut') id = f.getTargetId(); // shortcuts can't be copied
+        if (id) FG_GUIDE_SRC_.push({ id: id, name: f.getName() });
+      }
+      Logger.log('Guideline files found: ' + FG_GUIDE_SRC_.length);
+    }
+  }
+
+  var made = 0;
+  FG_GUIDE_SRC_.forEach(function(s) {
+    try {
+      if (!fgPrepareSlot_(dest, s.name)) return;   // already there (unless REGENERATE_DOCS)
+      DriveApp.getFileById(s.id).makeCopy(s.name, dest);
+      made++;
+      Utilities.sleep(FOLDER_GEN.THROTTLE_MS);
+    } catch (e) {
+      Logger.log('  REF FAILED  ' + s.name + ' — ' + e.message);
+    }
+  });
+  return made;
+}
+
+function fgGetFinalSubmissionFolder_(deptFolder) {
+  var it = deptFolder.getFoldersByName(FOLDER_GEN.FINAL_SUBMISSION_FOLDER);
+  if (it.hasNext()) return it.next();
+  it = deptFolder.getFoldersByName(FOLDER_GEN.FINAL_SUBMISSION_LEGACY_NAME);
+  if (it.hasNext()) return it.next();
+  return fgEnsureFolder_(deptFolder, FOLDER_GEN.FINAL_SUBMISSION_FOLDER).folder;
+}
+
+
+// ── Documents ────────────────────────────────────────────────────
+
+/** Returns number of documents created for this department. */
+function fgEnsureDeptDocs_(deptFolder, dept, degree, ctx) {
+  var made = 0;
+
+  ctx.templates.forEach(function(t) {
+    if (t.kind === 'blueprint' && degree === 'Pre-PhD') return;   // not applicable to Pre-PhD
+    try {
+      if (!fgPrepareSlot_(deptFolder, t.name)) return;             // already exists, keep it
+
+      var needsDoc = (t.kind === 'report' || t.kind === 'covering');
+      var newId    = fgCopyTemplate_(t, deptFolder, needsDoc);
+
+      if (t.kind === 'report')   fgFillScrutinyReport_(newId, dept, degree, ctx);
+      if (t.kind === 'covering') fgFillCoveringLetter_(newId, dept, degree, ctx);
+
+      made++;
+      Logger.log('  DOC  ' + t.name);
+      Utilities.sleep(FOLDER_GEN.THROTTLE_MS);
+    } catch (e) {
+      Logger.log('  DOC FAILED  ' + t.name + ' — ' + e.message);
+    }
+  });
+
+  // Blank "Change Required" doc
+  try {
+    if (fgPrepareSlot_(deptFolder, FOLDER_GEN.CHANGE_REQUIRED_DOC)) {
+      var doc = DocumentApp.create(FOLDER_GEN.CHANGE_REQUIRED_DOC);
+      DriveApp.getFileById(doc.getId()).moveTo(deptFolder);
+      made++;
+      Logger.log('  DOC  ' + FOLDER_GEN.CHANGE_REQUIRED_DOC);
+      Utilities.sleep(FOLDER_GEN.THROTTLE_MS);
+    }
+  } catch (e) {
+    Logger.log('  DOC FAILED  ' + FOLDER_GEN.CHANGE_REQUIRED_DOC + ' — ' + e.message);
+  }
+
+  return made;
+}
+
+/**
+ * true  → caller should create the file (it didn't exist, or was trashed for regeneration)
+ * false → a live copy exists and REGENERATE_DOCS is off
+ */
+function fgPrepareSlot_(folder, name) {
+  var it = folder.getFilesByName(name), live = [];
+  while (it.hasNext()) {
+    var f = it.next();
+    if (!f.isTrashed()) live.push(f);
+  }
+  if (!live.length) return true;
+  if (!FOLDER_GEN.REGENERATE_DOCS) return false;
+  live.forEach(function(f) { f.setTrashed(true); });
+  Utilities.sleep(FOLDER_GEN.THROTTLE_MS);
+  return true;
+}
+
+/** Copies a template into the folder; converts Word → Google Doc when needed. Returns new file ID. */
+function fgCopyTemplate_(t, folder, asGoogleDoc) {
+  if (!asGoogleDoc || t.mimeType === MimeType.GOOGLE_DOCS) {
+    return DriveApp.getFileById(t.id).makeCopy(t.name, folder).getId();
+  }
+  if (typeof Drive === 'undefined' || !Drive.Files) {
+    throw new Error('Advanced Drive Service is not enabled (Services → Drive API v3).');
+  }
+  var copy = Drive.Files.copy(
+    { name: t.name, mimeType: MimeType.GOOGLE_DOCS, parents: [folder.getId()] },
+    t.id,
+    { supportsAllDrives: true }
+  );
+  Utilities.sleep(1000);   // let Drive finish conversion before DocumentApp opens it
+  return copy.id;
+}
+
+/** QP Scrutiny Report (Form No. 124) */
+function fgFillScrutinyReport_(docId, dept, degree, ctx) {
+  var doc  = DocumentApp.openById(docId);
+  var body = doc.getBody();
+  var hod  = ctx.hod[dept] || {};
+
+  body.replaceText('(?i)<Programme_name>', fgProgrammes_(dept, ctx).join(' / '));
+  if (hod.name) body.replaceText('(?i)<chairperson>', hod.name);
+  else Logger.log('  WARNING: no HoD for ' + dept + ' — <chairperson> left as is');
+  body.replaceText('(?i)<date>', Utilities.formatDate(new Date(), FOLDER_GEN.TIMEZONE, 'dd MMMM yyyy'));
+
+  var examPeriod = ctx.appConfig['EXAM_PERIOD_FULL'] || '';
+  if (examPeriod) body.replaceText('(?i)<Month_Year>', examPeriod);
+  else Logger.log('  WARNING: EXAM_PERIOD_FULL missing in App_Config — <Month_Year> left as is');
+
+  fgApplyDegreeStrikethrough_(body, degree);
+
+  // Members: only if a board has already been selected; otherwise the portal fills them on submission
+  var members = fgMembersExcludingHoD_(dept, degree, ctx);
+  if (members.length) fgFillMemberRows_(body, members);
+
+  doc.saveAndClose();
+}
+
+/** Scrutiny Board Covering Letter (Form No. 126) */
+function fgFillCoveringLetter_(docId, dept, degree, ctx) {
+  var doc  = DocumentApp.openById(docId);
+  var body = doc.getBody();
+
+  body.replaceText('(?i)<programme_name>', fgProgrammes_(dept, ctx).join(' / '));
+  body.replaceText('(?i)<degree>', degree);
+  body.replaceText('(?i)<date>', Utilities.formatDate(new Date(), FOLDER_GEN.TIMEZONE, 'dd MMMM yyyy'));
+
+  var courses = fgTheoryCourses_(dept, ctx);
+  var filled  = fgFillCourseTable_(body, courses);
+  Logger.log('  Covering letter: ' + filled + '/' + courses.length + ' course rows filled');
+
+  doc.saveAndClose();
+}
+
+
+// ── Document helpers ─────────────────────────────────────────────
+
+function fgProgrammes_(dept, ctx) {
+  var hod = ctx.hod[dept];
+  if (hod && hod.programme) return [hod.programme];
+  var seen = {};
+  ctx.courseRows.forEach(function(row) {
+    var q = row[FG_COURSE.QPSB], p = row[FG_COURSE.PROGRAMME];
+    if (q && p && q.toString().trim() === dept) seen[p.toString().trim()] = true;
+  });
+  return Object.keys(seen).sort();
+}
+
+/** Theory courses with ESE Max > 0, deduped by code — same filter as the portal. */
+function fgTheoryCourses_(dept, ctx) {
+  var out = [], seen = {};
+  ctx.courseRows.forEach(function(row) {
+    var q = row[FG_COURSE.QPSB], code = row[FG_COURSE.CODE], type = row[FG_COURSE.TYPE];
+    if (!q || q.toString().trim() !== dept || !code) return;
+    if (!type || type.toString().trim().toLowerCase() !== 'theory') return;
+    var ese = parseFloat(row[FG_COURSE.ESE_MAX]);
+    if (isNaN(ese) || ese <= 0) return;
+    var c = code.toString().trim();
+    if (seen[c]) return;
+    seen[c] = true;
+    out.push({ code: c, title: row[FG_COURSE.TITLE] ? row[FG_COURSE.TITLE].toString().trim() : '' });
+  });
+  return out;
+}
+
+function fgNormName_(name) {
+  return (name || '')
+    .replace(/^(Dr\.|Dr|Prof\.|Prof|Mr\.|Mr|Mrs\.|Mrs|Ms\.|Ms|Smt\.|Smt)\s+/i, '')
+    .replace(/\s+/g, '')
+    .toLowerCase();
+}
+
+function fgMembersExcludingHoD_(dept, degree, ctx) {
+  var members  = ctx.boardMembers[fgRowKey_(dept, degree)] || [];
+  var hod      = ctx.hod[dept] || {};
+  var hodEmail = (hod.email || '').toLowerCase();
+  var hodNorm  = fgNormName_((hod.name || '').split(',')[0]);
+  return members.filter(function(m) {
+    return m.email !== hodEmail && fgNormName_(m.name) !== hodNorm;
+  }).map(function(m) { return m.name; });
+}
+
+/** Fills <Member_1>…<Member_4>; removes rows for unused slots. */
+function fgFillMemberRows_(body, memberNames) {
+  var touched = [];
+  var hit;
+
+  while ((hit = body.findText('(?i)<Member_[0-9]+>')) !== null) {
+    var txt   = hit.getElement().asText();
+    var start = hit.getStartOffset();
+    var end   = hit.getEndOffsetInclusive();
+    var n     = parseInt(txt.getText().substring(start, end + 1).replace(/\D/g, ''), 10);
+    var name  = memberNames[n - 1];
+
+    // walk up to the nearest table row
+    var row = hit.getElement();
+    while (row && row.getType() !== DocumentApp.ElementType.TABLE_ROW) row = row.getParent();
+
+    if (name) {
+      txt.deleteText(start, end);
+      txt.insertText(start, name);
+    } else if (row) {
+      var table = row.getParentTable();
+      table.removeRow(table.getChildIndex(row));
+      touched.push(table);
+      continue;
+    } else {
+      txt.deleteText(start, end);              // placeholder outside a table: just clear it
+    }
+    if (row) touched.push(row.getParentTable());
+  }
+
+  touched.forEach(fgRenumberSno_);              // repeated tables are harmless (idempotent)
+}
+
+function fgRenumberSno_(table) {
+  var k = 0;
+  for (var r = 0; r < table.getNumRows(); r++) {
+    var row = table.getRow(r);
+    for (var c = 0; c < row.getNumCells(); c++) {
+      var cell = row.getCell(c);
+      if (/^\d+\.?$/.test(cell.getText().trim())) {
+        cell.editAsText().replaceText('[0-9]+', String(++k));
+        break;                                  // only the first numeric cell per row
+      }
+    }
+  }
+}
+
+
+
+/**
+ * Fills <course_code>/<course_title> rows in the first matching table.
+ * Extra placeholder rows are removed; if there are more courses than rows,
+ * the last filled row is cloned for each remaining course.
+ */
+function fgFillCourseTable_(body, courses) {
+  var tables = body.getTables();
+  for (var t = 0; t < tables.length; t++) {
+    var table = tables[t];
+    var idx = 0, lastRow = -1, toDelete = [];
+    var codeCell = -1, titleCell = -1, snoCell = -1, lastSno = 0;
+
+    for (var r = 0; r < table.getNumRows(); r++) {
+      var row = table.getRow(r);
+      var txt = row.getText();
+      if (txt.indexOf('<course_code>') === -1 && txt.indexOf('<course_title>') === -1) continue;
+
+      if (idx < courses.length) {
+        for (var c = 0; c < row.getNumCells(); c++) {
+          var ct = row.getCell(c).getText().trim();
+          if (ct.indexOf('<course_code>')  !== -1) codeCell  = c;
+          if (ct.indexOf('<course_title>') !== -1) titleCell = c;
+          if (/^\d+\.?$/.test(ct)) { snoCell = c; lastSno = parseInt(ct, 10); }
+        }
+        row.replaceText('<course_code>',  courses[idx].code);
+        row.replaceText('<course_title>', courses[idx].title);
+        lastRow = r;
+        idx++;
+      } else {
+        toDelete.push(r);
+      }
+    }
+
+    if (lastRow === -1) continue;   // not the course table
+
+    for (var d = toDelete.length - 1; d >= 0; d--) table.removeRow(toDelete[d]);
+
+    var template = table.getRow(lastRow);
+    var insertAt = lastRow + 1;
+    while (idx < courses.length) {
+      var newRow = table.insertTableRow(insertAt, template.copy());
+      for (var k = 0; k < newRow.getNumCells(); k++) {
+        var cell = newRow.getCell(k);
+        if      (k === codeCell)  cell.setText(courses[idx].code);
+        else if (k === titleCell) cell.setText(courses[idx].title);
+        else if (k === snoCell)   cell.setText(String(++lastSno));
+        else                      cell.setText('');
+      }
+      insertAt++;
+      idx++;
+    }
+    return idx;
+  }
+  return 0;
+}
+
+/** Strikes through every degree except the current one in "UG / PG / PRO / Pre-PhD [/ SWAYAM]". */
+function fgApplyDegreeStrikethrough_(body, degree) {
+  var WS  = '[\\s\u00A0]*';                 // spaces, tabs, non-breaking spaces (Word imports)
+  var SEP = WS + '/' + WS;
+  var TOKENS = [
+    { label: 'UG',      re: 'UG' },
+    { label: 'PG',      re: 'PG' },
+    { label: 'PRO',     re: 'PRO' },
+    { label: 'Pre-PhD', re: 'Pre-?Ph\\.?D' },
+    { label: 'SWAYAM',  re: 'SWAYAM' }
+  ];
+  var pattern = TOKENS.slice(0, 4).map(function(t) { return t.re; }).join(SEP) +
+                '(' + SEP + 'SWAYAM)?';     // SWAYAM optional, so older templates still work
+
+  var hit = body.findText(pattern), count = 0;
+  while (hit) {
+    var el    = hit.getElement().asText();
+    var start = hit.getStartOffset();
+    var seg   = el.getText().substring(start, hit.getEndOffsetInclusive() + 1);
+    var cursor = 0;
+
+    TOKENS.forEach(function(t) {
+      var m = new RegExp(t.re).exec(seg.substring(cursor));
+      if (!m) return;                       // e.g. SWAYAM not in this template
+      var s = start + cursor + m.index;
+      el.setStrikethrough(s, s + m[0].length - 1, t.label !== degree);
+      cursor += m.index + m[0].length;
+    });
+
+    count++;
+    hit = body.findText(pattern, hit);      // next occurrence
+  }
+
+  if (!count) Logger.log('  Degree line not found — strikethrough skipped');
+  else        Logger.log('  Degree strikethrough applied (' + degree + ') on ' + count + ' line(s)');
+}
+
+
+// ── Sheet + data helpers ─────────────────────────────────────────
+
+function fgDegreeFromQPSB_(qpsbValue) {
+  if (!qpsbValue) return 'Unknown';
+  var q = qpsbValue.toString().trim();
+  if (q === 'Pre-PhD' || q.indexOf('Pre-PhD-') === 0) return 'Pre-PhD';
+  if (q.toUpperCase().indexOf('SWAYAM') !== -1)      return 'SWAYAM';
+  if (q.indexOf('DPRO-') === 0)                      return 'PRO';
+  if (q.indexOf('DPG-')  === 0)                      return 'PG';
+  if (q.indexOf('DUG-')  === 0)                      return 'UG';
+  return 'Unknown';
+}
+
+function fgRowKey_(dept, degree) {
+  var d = degree || (dept.indexOf('Pre-PhD') === 0 ? 'Pre-PhD' : '');
+  return dept + '||' + d;
+}
+
+/** Writes Folder Name / ID / URL / Date Created only. Board data is never touched. */
+function fgUpsertSheetRow_(ctx, dept, degree, folder, justCreated) {
+  var key  = fgRowKey_(dept, degree);
+  var rows = ctx.rowIndex[key];
+  var id   = folder.getId();
+  var now  = new Date();
+
+  if (rows && rows.length) {
+    var changed = false;
+    rows.forEach(function(r) {
+      if (r.folderId === id && !justCreated) return;
+      ctx.folderSheet.getRange(r.rowNum, FG_COL.FOLDER_NAME + 1, 1, 4)
+                     .setValues([[folder.getName(), id, folder.getUrl(), now]]);
+      r.folderId = id;
+      changed = true;
+    });
+    return changed ? 'updated' : 'unchanged';
+  }
+
+  var row = new Array(FG_SHEET_WIDTH).fill('');
+  row[FG_COL.DEPARTMENT]   = dept;
+  row[FG_COL.DEGREE]       = degree;
+  row[FG_COL.FOLDER_NAME]  = folder.getName();
+  row[FG_COL.FOLDER_ID]    = id;
+  row[FG_COL.FOLDER_URL]   = folder.getUrl();
+  row[FG_COL.DATE_CREATED] = now;
+  ctx.folderSheet.appendRow(row);
+  ctx.rowIndex[key] = [{ rowNum: ctx.folderSheet.getLastRow(), folderId: id }];
+  return 'appended';
+}

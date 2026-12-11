@@ -50,7 +50,9 @@
       { "name": "ACCESS_LIST", "class_name": "AccessList" },
       { "name": "BOARD_STORE", "class_name": "BoardStore" },
       // One per board: runs its final-submission copy in batches (Free plan).
-      { "name": "FINAL_COPY_JOB", "class_name": "FinalCopyJob" }
+      { "name": "FINAL_COPY_JOB", "class_name": "FinalCopyJob" },
+      // One per exam session: "Create board folders", run in batches (Free plan).
+      { "name": "BOARD_FOLDER_JOB", "class_name": "BoardFolderJob" }
     ]
   },
   "migrations": [
@@ -58,7 +60,8 @@
     { "tag": "v2", "new_sqlite_classes": ["SupportChat"] },
     { "tag": "v3", "new_sqlite_classes": ["AccessList"] },
     { "tag": "v4", "new_sqlite_classes": ["BoardStore"] },
-    { "tag": "v5", "new_sqlite_classes": ["FinalCopyJob"] }
+    { "tag": "v5", "new_sqlite_classes": ["FinalCopyJob"] },
+    { "tag": "v6", "new_sqlite_classes": ["BoardFolderJob"] }
   ],
 
   "vars": {

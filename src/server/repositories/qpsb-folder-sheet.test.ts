@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BoardDetail } from '@shared/types';
 import { FIXTURE_BOARDS } from './fixtures';
-import { istTimestamp, mergeQpsbFolderRows, padToClear } from './qpsb-folder-sheet';
+import { istTimestamp, mergeQpsbFolderRows, padToClear, withBoardFolderRows } from './qpsb-folder-sheet';
 
 const folderRow = (dept: string, id: string, extra: string[] = []) =>
   [dept, 'PG', dept, id, `https://drive.google.com/drive/folders/${id}`, '9/28/2026 16:05:06', ...extra];
@@ -107,5 +107,40 @@ describe('padToClear / istTimestamp', () => {
   });
   it('is empty for no timestamp', () => {
     expect(istTimestamp(null)).toBe('');
+  });
+});
+
+describe('withBoardFolderRows', () => {
+  const econ = { department: 'DUG-QPSB-ECON', degreeShort: 'UG', id: 'id-econ', name: 'DUG-QPSB-ECON', createdTime: '2026-12-11T05:00:00Z' };
+  const math = { department: 'DPG-QPSB-MATH', degreeShort: 'PG', id: 'id-math', name: 'DPG-QPSB-MATH', createdTime: null };
+  const row = (...cells: string[]) => [...cells, ...Array<string>(17 - cells.length).fill('')];
+
+  it('fills blank folder columns, adds missing boards and keeps everything else', () => {
+    const existing = [
+      row('DUG-QPSB-ECON', 'UG', '', '', '', '', 'Dr. A', 'a@x', 'hod@x', '2026-12-01 10:00:00', 'Submitted'),
+      row('DUG-QPSB-ECON', 'UG', '', '', '', '', 'Dr. B', 'b@x'),
+      row('DPRO-QPSB-MBA', 'PRO', 'DPRO-QPSB-MBA', 'id-mba', 'url', '2026-11-01'),
+    ];
+    const { rows, added, filled, differing } = withBoardFolderRows(existing, [econ, math]);
+    expect(added).toBe(1);
+    expect(filled).toBe(1);
+    expect(differing).toEqual([]);
+    expect(rows[0]!.slice(0, 7)).toEqual([
+      'DUG-QPSB-ECON', 'UG', 'DUG-QPSB-ECON', 'id-econ', 'https://drive.google.com/drive/folders/id-econ', '2026-12-11 10:30:00', 'Dr. A',
+    ]);
+    expect(rows[0]![10]).toBe('Submitted');
+    expect(rows[1]!.slice(2, 4)).toEqual(['DUG-QPSB-ECON', 'id-econ']);
+    expect(rows[2]).toEqual(existing[2]);
+    expect(rows[3]!.slice(0, 6)).toEqual(['DPG-QPSB-MATH', 'PG', 'DPG-QPSB-MATH', 'id-math', 'https://drive.google.com/drive/folders/id-math', '']);
+  });
+
+  it('never overwrites a recorded folder, and lists the ones that differ', () => {
+    const existing = [
+      row('DUG-QPSB-ECON', 'UG', 'Old', 'https://drive.google.com/drive/folders/id-old?usp=x', 'u', 'd'),
+      row('DPG-QPSB-MATH', 'PG', 'DPG-QPSB-MATH', 'id-math', 'u', 'd'),
+    ];
+    const { rows, added, filled, differing } = withBoardFolderRows(existing, [econ, math]);
+    expect(rows).toEqual(existing);
+    expect({ added, filled, differing }).toEqual({ added: 0, filled: 0, differing: ['DUG-QPSB-ECON'] });
   });
 });

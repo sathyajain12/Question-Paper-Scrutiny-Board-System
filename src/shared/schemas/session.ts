@@ -37,6 +37,8 @@ export const sessionFieldsSchema = z.object({
   driveRootFolderId: requiredId('Drive folder'),
   finalCopyFolderId: optionalId('Drive folder'),
   blueprintFolderId: optionalId('Drive folder'),
+  /** Templates and guidelines copied into every new board folder. */
+  templateFolderId: optionalId('Drive folder'),
   qpsbColumn: z.string().trim().min(1).max(40).default('QPSB'),
   /** Supplementary examination — small boards get one day (domain/board-days). */
   supplementary: z.boolean().default(false),
