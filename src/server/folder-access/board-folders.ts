@@ -2,7 +2,8 @@
  * Creating each board's Drive folder — what the office's Folder_generator
  * Apps Script did, now from Exam Sessions → "Create board folders".
  *
- * For every board in the session's workbook, inside the session's board
+ * For every scheduled board in the session (the HoD has chosen a date —
+ * scheduledBoards; the others wait until they are), inside the session's board
  * folder (driveRootFolderId), it makes sure of the layout in
  * shared/constants/folder-spec.ts:
  *
@@ -31,7 +32,7 @@
  * The work is a queue of small tasks run in batches (BoardFolderJob), because
  * a Worker may make only 50 outside calls per run.
  */
-import type { BoardFolderResult } from '@shared/types';
+import type { BoardDate, BoardFolderResult } from '@shared/types';
 import {
   BOARD_SUBFOLDERS,
   CHANGE_REQUIRED_DOC,
@@ -64,6 +65,11 @@ export function templateKind(name: string): TemplateKind {
   if (n.includes('change required')) return 'change';
   if (n.includes('blueprint')) return 'blueprint';
   return 'plain';
+}
+
+/** The boards that get a folder: those whose HoD has chosen a date. */
+export function scheduledBoards<T extends { availableDates: BoardDate[] }>(boards: T[]): T[] {
+  return boards.filter((b) => b.availableDates.some((d) => d.isSelected));
 }
 
 export interface BuildBoard {

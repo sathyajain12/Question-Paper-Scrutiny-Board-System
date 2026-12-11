@@ -1,16 +1,19 @@
 /**
  * Exam Sessions → "Create board folders" (admin only), for the session being
- * worked in. GET reports the last run; POST starts one. The run itself is the
+ * worked in. GET reports the last run; POST starts one. Only boards that are
+ * scheduled — the HoD has chosen a date — get a folder; running it again
+ * later picks up the boards scheduled since. The run itself is the
  * BoardFolderJob (folder-access/board-folders.ts). It works in Drive as the
  * office account — creating folders and copying templates — and shares
  * nothing and sends no email.
  */
 import { Hono } from 'hono';
-import type { BoardFoldersResponse } from '@shared/types';
+import type { BoardFoldersResponse, BoardSummary, SessionUser } from '@shared/types';
 import type { Env } from '../env';
 import { requireRole } from '../middleware/auth';
 import { getRepo, usingFixtures } from '../repositories';
 import { officeDriveToken } from '../notifications/gmail';
+import { scheduledBoards } from '../folder-access/board-folders';
 
 const boardFolders = new Hono<Env>();
 boardFolders.use('*', requireRole('admin'));
@@ -19,12 +22,21 @@ function job(env: Env['Bindings'], sessionId: string) {
   return env.BOARD_FOLDER_JOB.get(env.BOARD_FOLDER_JOB.idFromName(sessionId));
 }
 
+async function sessionBoards(env: Env['Bindings'], user: SessionUser): Promise<BoardSummary[]> {
+  return (await getRepo(env)).listBoards(user);
+}
+
 boardFolders.get('/', async (c) => {
   const session = c.get('examSession');
-  if (!session) return c.json({ run: null, templateFolderSet: false } satisfies BoardFoldersResponse);
+  if (!session) {
+    return c.json({ run: null, templateFolderSet: false, scheduledBoards: 0, totalBoards: 0 } satisfies BoardFoldersResponse);
+  }
+  const [run, boards] = await Promise.all([job(c.env, session.id).status(), sessionBoards(c.env, c.get('user'))]);
   return c.json({
-    run: await job(c.env, session.id).status(),
+    run,
     templateFolderSet: Boolean(session.templateFolderId),
+    scheduledBoards: scheduledBoards(boards).length,
+    totalBoards: boards.length,
   } satisfies BoardFoldersResponse);
 });
 
@@ -44,11 +56,11 @@ boardFolders.post('/', async (c) => {
   }
 
   const user = c.get('user');
-  const boards = (await (await getRepo(c.env)).listBoards(user)).map((b) => ({
-    department: b.department,
-    degreeShort: b.degreeShort,
-  }));
-  if (boards.length === 0) return c.json({ error: 'The workbook names no boards for this session.' }, 400);
+  const all = await sessionBoards(c.env, user);
+  const boards = scheduledBoards(all).map((b) => ({ department: b.department, degreeShort: b.degreeShort }));
+  if (boards.length === 0) {
+    return c.json({ error: 'No board is scheduled yet — folders are created once a HoD has chosen a date.' }, 400);
+  }
 
   const { started, run } = await job(c.env, session.id).start({
     sessionId: session.id,
@@ -58,7 +70,12 @@ boardFolders.post('/', async (c) => {
     startedBy: user.email,
   });
   if (!started) return c.json({ error: 'Board folders are already being created for this session.' }, 409);
-  return c.json({ run, templateFolderSet: Boolean(session.templateFolderId) } satisfies BoardFoldersResponse);
+  return c.json({
+    run,
+    templateFolderSet: Boolean(session.templateFolderId),
+    scheduledBoards: boards.length,
+    totalBoards: all.length,
+  } satisfies BoardFoldersResponse);
 });
 
 export default boardFolders;

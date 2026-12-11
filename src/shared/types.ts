@@ -548,6 +548,10 @@ export interface BoardFoldersResponse {
   run: BoardFolderRun | null;
   /** The session has a template folder, so documents and guidelines are copied too. */
   templateFolderSet: boolean;
+  /** Boards the HoD has chosen a date for — only these get a folder. */
+  scheduledBoards: number;
+  /** All the session's boards. */
+  totalBoards: number;
 }
 
 export interface SessionsResponse {

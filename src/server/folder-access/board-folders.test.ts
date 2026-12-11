@@ -3,7 +3,7 @@
  * created, copied, renamed or trashed.
  */
 import { describe, expect, it } from 'vitest';
-import { buildAll, buildStep, newBuildState, templateKind, type BuildJob } from './board-folders';
+import { buildAll, buildStep, newBuildState, scheduledBoards, templateKind, type BuildJob } from './board-folders';
 import { DriveCallError, type BuildDrive, type DriveItem } from './final-copy';
 
 const FOLDER = 'application/vnd.google-apps.folder';
@@ -284,5 +284,17 @@ describe('templateKind', () => {
     expect(templateKind('7) Change Required')).toBe('change');
     expect(templateKind('6) Blueprint Steps to be followed by Chairperson')).toBe('blueprint');
     expect(templateKind('Notes.pdf')).toBe('plain');
+  });
+});
+
+describe('scheduledBoards', () => {
+  it('keeps only boards whose HoD has chosen a date', () => {
+    const board = (department: string, dates: { date: string; isSelected: boolean }[]) => ({ department, availableDates: dates });
+    const boards = [
+      board('NOT-OFFERED', []),
+      board('OFFERED-ONLY', [{ date: '2026-12-20', isSelected: false }, { date: '2026-12-21', isSelected: false }]),
+      board('CHOSEN', [{ date: '2026-12-20', isSelected: false }, { date: '2026-12-21', isSelected: true }]),
+    ];
+    expect(scheduledBoards(boards).map((b) => b.department)).toEqual(['CHOSEN']);
   });
 });

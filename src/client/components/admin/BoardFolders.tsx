@@ -1,6 +1,6 @@
 /**
- * Exam Sessions → Board folders: creates every board's Drive folder for the
- * session being worked in (server/folder-access/board-folders.ts), and shows
+ * Exam Sessions → Board folders: creates the Drive folder of every scheduled
+ * board (the HoD has chosen a date) in the session being worked in (server/folder-access/board-folders.ts), and shows
  * how the last run went. Replaces the office's Folder_generator Apps Script.
  */
 import { useState } from 'react';
@@ -31,7 +31,8 @@ export function BoardFolders({ session }: { session: ExamSession }) {
       <h3 className="text-xs font-semibold tracking-wide text-slate-500 uppercase">Board folders — {session.name}</h3>
       <div className="mt-2 max-w-3xl rounded-lg border border-slate-200 bg-white p-5 text-sm text-slate-700">
         <p>
-          Creates each board’s folder in this session’s{' '}
+          Creates the folder of every <strong>scheduled</strong> board — one whose HoD has chosen a date — in this
+          session’s{' '}
           <a href={folderUrl(session.driveRootFolderId)} target="_blank" rel="noopener noreferrer" className="text-brand-600 hover:underline">
             board folders
           </a>
@@ -49,7 +50,8 @@ export function BoardFolders({ session }: { session: ExamSession }) {
           <li>a blank “{CHANGE_REQUIRED_DOC}” document</li>
         </ul>
         <p className="mt-2 text-slate-600">
-          Anything already there is kept — running it again only adds what is missing. A board with two Final
+          Boards without a date are left until they are scheduled: run it again later to add theirs. Anything
+          already there is kept — running it again only adds what is missing. A board with two Final
           Submission folders is put right: the empty one goes to the Drive trash. Nothing is shared and no email is
           sent.
         </p>
@@ -66,11 +68,20 @@ export function BoardFolders({ session }: { session: ExamSession }) {
         {status.error && <ErrorState error={status.error} />}
         {start.error && <ErrorState error={start.error} />}
 
-        {data && !running && (
-          <div className="mt-4">
+        {data && (
+          <p className="mt-3 font-semibold">
+            {data.scheduledBoards} of {data.totalBoards} board{data.totalBoards === 1 ? '' : 's'} scheduled
+            {data.scheduledBoards === 0 && ' — nothing to create yet'}
+          </p>
+        )}
+
+        {data && !running && data.scheduledBoards > 0 && (
+          <div className="mt-3">
             {confirming ? (
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-semibold">Create the folders for every board in {session.name}?</span>
+                <span className="font-semibold">
+                  Create the folders for the {data.scheduledBoards} scheduled board{data.scheduledBoards === 1 ? '' : 's'}?
+                </span>
                 <Button
                   loading={start.isPending}
                   onClick={() => start.mutate(undefined, { onSettled: () => setConfirming(false) })}
@@ -114,7 +125,7 @@ function RunReport({ run }: { run: BoardFolderRun }) {
       {run.status === 'running' && (
         <div className="mt-2">
           <p className="font-semibold">
-            Working… {finished} of {total} boards done
+            Working… {finished} of {total} scheduled boards done
           </p>
           <div className="mt-1 h-2 w-full max-w-md overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={finished}>
             <div className="h-full bg-brand-600 transition-all" style={{ width: `${total ? (finished / total) * 100 : 0}%` }} />
@@ -134,7 +145,7 @@ function RunReport({ run }: { run: BoardFolderRun }) {
       {run.status === 'done' && (
         <p className="mt-2 flex items-start gap-2 rounded-md bg-emerald-50 px-3 py-2 text-emerald-900">
           <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          Done — {total - problems.length} of {total} boards ready. {created} board folder{created === 1 ? '' : 's'} created;{' '}
+          Done — {total - problems.length} of {total} scheduled boards ready. {created} board folder{created === 1 ? '' : 's'} created;{' '}
           {added} folder{added === 1 ? '' : 's'} and file{added === 1 ? '' : 's'} added inside.
         </p>
       )}
