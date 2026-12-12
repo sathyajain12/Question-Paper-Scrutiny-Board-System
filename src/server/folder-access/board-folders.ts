@@ -14,6 +14,8 @@
  *     5) QPSB-Instructions and Guidelines for Reference/  ← the template
  *        folder's guidelines, copied
  *     the template folder's documents, copied (the Blueprint one not for Pre-PhD)
+ *     Form 124 and Form 126 as Google Docs, filled in (board-forms.ts) —
+ *       a form already there (the Apps Script's) has only what is left filled
  *     7) Change Required  ← a blank Google Doc
  *
  * Only what is missing is made: an existing folder is matched ignoring its
@@ -42,6 +44,11 @@ import {
 } from '@shared/constants/folder-spec';
 import { matchFolder } from '../repositories/drive';
 import { DriveCallError, type BuildDrive, type DriveItem } from './final-copy';
+import { DocsCallError, docsApiOff, fillForm, type DocsApi, type FormFields } from './board-forms';
+
+/** Everything a run does in Google — Drive and Docs, as the office account. */
+export type BuildApi = BuildDrive & DocsApi;
+const GOOGLE_DOC = 'application/vnd.google-apps.document';
 
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
 const isFolder = (i: DriveItem) => i.mimeType === FOLDER_MIME;
@@ -75,6 +82,8 @@ export function scheduledBoards<T extends { availableDates: BoardDate[] }>(board
 export interface BuildBoard {
   department: string;
   degreeShort: string;
+  /** What goes into Forms 124 and 126. Absent: the forms are copied as they are. */
+  form?: FormFields;
 }
 
 export interface BuildJob {
@@ -103,13 +112,20 @@ export type BuildTask = (
   | { t: 'guides'; dept: string; folderId: string }
   | { t: 'copy'; dept: string; fileId: string; name: string; parent: string }
   | { t: 'doc'; dept: string; name: string; parent: string }
+  | { t: 'form'; dept: string; kind: FormKind; templateId: string; name: string; parent: string }
+  | { t: 'fill'; dept: string; kind: FormKind; docId: string }
 ) & { retries?: number };
+
+type FormKind = 'report' | 'covering';
+const FORM_NAME: Record<FormKind, string> = { report: 'Form 124', covering: 'Form 126' };
 
 export interface BuildState {
   queue: BuildTask[];
   /** The folders in the session's board folder, read once. */
   rootFolders: { id: string; name: string; createdTime?: string }[];
   templates: { id: string; name: string; kind: TemplateKind }[];
+  /** Per board: what goes into its forms. */
+  forms: Record<string, FormFields>;
   guides: { id: string; name: string }[];
   boards: Record<string, BoardFolderResult>;
   /** For the admin: things that are not about one board. */
@@ -122,6 +138,7 @@ export function newBuildState(boards: BuildBoard[]): BuildState {
     queue: [{ t: 'setup' }, ...sorted.map((b): BuildTask => ({ t: 'board', dept: b.department, degree: b.degreeShort }))],
     rootFolders: [],
     templates: [],
+    forms: Object.fromEntries(sorted.flatMap((b) => (b.form ? [[b.department, b.form]] : []))),
     guides: [],
     boards: Object.fromEntries(
       sorted.map((b) => [
@@ -134,6 +151,8 @@ export function newBuildState(boards: BuildBoard[]): BuildState {
           created: false,
           added: 0,
           repaired: [],
+          formsFilled: 0,
+          warnings: [],
           problem: null,
           finished: false,
         } satisfies BoardFolderResult,
@@ -145,7 +164,7 @@ export function newBuildState(boards: BuildBoard[]): BuildState {
 
 /** Whether a failed call is worth trying again a little later. */
 export function retryable(error: unknown): boolean {
-  if (!(error instanceof DriveCallError)) return false;
+  if (!(error instanceof DriveCallError) && !(error instanceof DocsCallError)) return false;
   if (error.status === 429 || error.status >= 500) return true;
   return error.status === 403 && /rate|quota|limit/i.test(error.message);
 }
@@ -166,7 +185,7 @@ export function boardResults(state: BuildState): BoardFolderResult[] {
  * (the board folder or template folder cannot be read).
  */
 export async function buildStep(
-  realDrive: BuildDrive,
+  realDrive: BuildApi,
   state: BuildState,
   job: BuildJob,
   budget: number = BUILD_BATCH_CALLS,
@@ -185,6 +204,14 @@ export async function buildStep(
         return { state: s, done: false, retry: true };
       }
       if (task.t === 'setup') throw error;
+      if (docsApiOff(error)) {
+        // Every form would fail the same way: stop, keep what is done.
+        s.queue.unshift(task);
+        throw new Error(
+          'The Google Docs API is not turned on for the portal — enable it in Google Cloud (APIs & Services → Library → Google Docs API), then run this again.',
+          { cause: error },
+        );
+      }
       const message = error instanceof Error ? error.message : String(error);
       const board = s.boards[task.dept];
       if (board) board.problem = `${describe(task)} failed: ${message}`;
@@ -212,11 +239,18 @@ function describe(task: Exclude<BuildTask, { t: 'setup' }>): string {
       return `Copying “${task.name}”`;
     case 'doc':
       return `Creating “${task.name}”`;
+    case 'form':
+      return `Copying ${FORM_NAME[task.kind]}`;
+    case 'fill':
+      return `Filling in ${FORM_NAME[task.kind]}`;
   }
 }
 
-function counting(drive: BuildDrive, tick: () => void): BuildDrive {
+function counting(drive: BuildApi, tick: () => void): BuildApi {
   return {
+    copyAsDoc: (id, name, parent) => (tick(), drive.copyAsDoc(id, name, parent)),
+    getDoc: (id) => (tick(), drive.getDoc(id)),
+    updateDoc: (id, requests) => (requests.length ? tick() : undefined, drive.updateDoc(id, requests)),
     list: (id) => (tick(), drive.list(id)),
     createFolder: (name, parent) => (tick(), drive.createFolder(name, parent)),
     copyFile: (id, name, parent) => (tick(), drive.copyFile(id, name, parent)),
@@ -226,7 +260,7 @@ function counting(drive: BuildDrive, tick: () => void): BuildDrive {
   };
 }
 
-async function run(task: BuildTask, s: BuildState, drive: BuildDrive, job: BuildJob): Promise<void> {
+async function run(task: BuildTask, s: BuildState, drive: BuildApi, job: BuildJob): Promise<void> {
   switch (task.t) {
     case 'setup': {
       s.rootFolders = (await drive.list(job.rootFolderId))
@@ -299,9 +333,25 @@ async function run(task: BuildTask, s: BuildState, drive: BuildDrive, job: Build
       }
 
       const fileNames = new Set(files.map((f) => norm(f.name)));
+      const form = s.forms[dept];
       for (const t of s.templates) {
         // The blueprint steps do not apply to Pre-PhD boards.
         if (t.kind === 'blueprint' && task.degree === 'Pre-PhD') continue;
+        if (form && (t.kind === 'report' || t.kind === 'covering')) {
+          // Found by what it is, not its exact name: the Apps Script's copies
+          // kept ".docx" in a Google Doc's name, the portal's do not.
+          const existing = files.find((f) => templateKind(f.name) === t.kind);
+          if (!existing) {
+            next.push({ t: 'form', dept, kind: t.kind, templateId: t.id, name: withoutExtension(t.name), parent: folderId });
+          } else if (existing.mimeType === GOOGLE_DOC) {
+            next.push({ t: 'fill', dept, kind: t.kind, docId: existing.id });
+          } else {
+            board.warnings.push(
+              `“${existing.name}” is a Word file, so it was not filled in. Delete it and run this again to get a filled-in copy.`,
+            );
+          }
+          continue;
+        }
         if (!fileNames.has(norm(t.name))) next.push({ t: 'copy', dept, fileId: t.id, name: t.name, parent: folderId });
       }
 
@@ -396,12 +446,27 @@ async function run(task: BuildTask, s: BuildState, drive: BuildDrive, job: Build
       s.boards[task.dept]!.added += 1;
       return;
     }
+
+    case 'form': {
+      const id = await drive.copyAsDoc(task.templateId, task.name, task.parent);
+      s.boards[task.dept]!.added += 1;
+      s.queue.unshift({ t: 'fill', dept: task.dept, kind: task.kind, docId: id });
+      return;
+    }
+
+    case 'fill': {
+      const board = s.boards[task.dept]!;
+      const { warnings } = await fillForm(drive, task.docId, task.kind, s.forms[task.dept]!);
+      board.formsFilled += 1;
+      board.warnings.push(...warnings);
+      return;
+    }
   }
 }
 
 /** The whole run in one go — batch after batch. Used by the tests. */
 export async function buildAll(
-  drive: BuildDrive,
+  drive: BuildApi,
   boards: BuildBoard[],
   job: BuildJob,
   budget: number = BUILD_BATCH_CALLS,

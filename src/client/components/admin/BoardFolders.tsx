@@ -46,7 +46,12 @@ export function BoardFolders({ session }: { session: ExamSession }) {
               {name.includes('Guidelines') && data?.templateFolderSet && ' — the guideline files copied in'}
             </li>
           ))}
-          {data?.templateFolderSet && <li>the template documents (Form 124, Form 126, Blueprint steps)</li>}
+          {data?.templateFolderSet && (
+            <li>
+              Form 124 and Form 126 as Google Docs, filled in — programme, the board’s first date, chairperson,
+              members, courses and exam period; the Blueprint steps copied as they are
+            </li>
+          )}
           <li>a blank “{CHANGE_REQUIRED_DOC}” document</li>
         </ul>
         <p className="mt-2 text-slate-600">
@@ -113,6 +118,8 @@ function RunReport({ run }: { run: BoardFolderRun }) {
   const created = run.boards.filter((b) => b.created).length;
   const added = run.boards.reduce((n, b) => n + b.added, 0);
   const repaired = run.boards.filter((b) => b.repaired.length > 0);
+  const forms = run.boards.reduce((n, b) => n + (b.formsFilled ?? 0), 0);
+  const warned = run.boards.filter((b) => (b.warnings ?? []).length > 0);
   const problems = run.boards.filter((b) => b.problem);
 
   return (
@@ -146,7 +153,8 @@ function RunReport({ run }: { run: BoardFolderRun }) {
         <p className="mt-2 flex items-start gap-2 rounded-md bg-emerald-50 px-3 py-2 text-emerald-900">
           <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           Done — {total - problems.length} of {total} scheduled boards ready. {created} board folder{created === 1 ? '' : 's'} created;{' '}
-          {added} folder{added === 1 ? '' : 's'} and file{added === 1 ? '' : 's'} added inside.
+          {added} folder{added === 1 ? '' : 's'} and file{added === 1 ? '' : 's'} added inside; {forms} form
+          {forms === 1 ? '' : 's'} filled in.
         </p>
       )}
 
@@ -168,6 +176,9 @@ function RunReport({ run }: { run: BoardFolderRun }) {
 
       {problems.length > 0 && (
         <BoardList title="Need you" icon="problem" boards={problems} detail={(b) => b.problem!} />
+      )}
+      {warned.length > 0 && (
+        <BoardList title="Worth a look" icon="problem" boards={warned} detail={(b) => b.warnings.join(' ')} />
       )}
       {repaired.length > 0 && (
         <BoardList title="Put right" icon="repaired" boards={repaired} detail={(b) => b.repaired.join('; ')} />

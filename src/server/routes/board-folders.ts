@@ -3,9 +3,9 @@
  * worked in. GET reports the last run; POST starts one. Only boards that are
  * scheduled — the HoD has chosen a date — get a folder; running it again
  * later picks up the boards scheduled since. The run itself is the
- * BoardFolderJob (folder-access/board-folders.ts). It works in Drive as the
- * office account — creating folders and copying templates — and shares
- * nothing and sends no email.
+ * BoardFolderJob (folder-access/board-folders.ts). It works in Drive and Docs
+ * as the office account — creating folders, copying templates, filling in
+ * Forms 124 and 126 — and shares nothing and sends no email.
  */
 import { Hono } from 'hono';
 import type { BoardFoldersResponse, BoardSummary, SessionUser } from '@shared/types';
@@ -14,6 +14,7 @@ import { requireRole } from '../middleware/auth';
 import { getRepo, usingFixtures } from '../repositories';
 import { officeDriveToken } from '../notifications/gmail';
 import { scheduledBoards } from '../folder-access/board-folders';
+import { formFields } from '../folder-access/board-forms';
 
 const boardFolders = new Hono<Env>();
 boardFolders.use('*', requireRole('admin'));
@@ -56,8 +57,13 @@ boardFolders.post('/', async (c) => {
   }
 
   const user = c.get('user');
-  const all = await sessionBoards(c.env, user);
-  const boards = scheduledBoards(all).map((b) => ({ department: b.department, degreeShort: b.degreeShort }));
+  const all = await (await getRepo(c.env)).listBoardDetails();
+  // Each board's forms are filled from its details as they stand now.
+  const boards = scheduledBoards(all).map((b) => ({
+    department: b.department,
+    degreeShort: b.degreeShort,
+    form: formFields(b, session.examPeriod),
+  }));
   if (boards.length === 0) {
     return c.json({ error: 'No board is scheduled yet — folders are created once a HoD has chosen a date.' }, 400);
   }

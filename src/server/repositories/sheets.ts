@@ -338,6 +338,8 @@ export function createSheetsRepo(
       } satisfies DashboardCounts;
     },
 
+    listBoardDetails: allBoards,
+
     async getBoard(boardId) {
       try {
         return await loadBoard(boardId);

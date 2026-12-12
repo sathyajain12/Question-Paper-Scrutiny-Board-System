@@ -15,6 +15,7 @@ import type { Env } from '../env';
 import { envForSession } from '../sessions';
 import { officeDriveToken } from '../notifications/gmail';
 import { officeDrive } from '../folder-access/final-copy';
+import { officeDocs } from '../folder-access/board-forms';
 import {
   boardResults,
   buildStep,
@@ -60,7 +61,8 @@ export class BoardFolderJob extends DurableObject<Env['Bindings']> {
     }
     const now = new Date().toISOString();
     const saved: Saved = {
-      input,
+      // The form details live in the state; kept once, not twice.
+      input: { ...input, boards: input.boards.map(({ department, degreeShort }) => ({ department, degreeShort })) },
       state: newBuildState(input.boards),
       status: 'running',
       startedAt: now,
@@ -85,7 +87,7 @@ export class BoardFolderJob extends DurableObject<Env['Bindings']> {
 
     try {
       const { token } = await officeDriveToken(this.env);
-      const { state, done, retry } = await buildStep(officeDrive(token), saved.state, {
+      const { state, done, retry } = await buildStep({ ...officeDrive(token), ...officeDocs(token) }, saved.state, {
         rootFolderId: saved.input.rootFolderId,
         templateFolderId: saved.input.templateFolderId,
       });

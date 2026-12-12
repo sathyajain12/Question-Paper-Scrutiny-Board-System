@@ -35,6 +35,8 @@ export interface CatalogBoard {
   /** The QPSB code, e.g. DUG-QPSB-ECON. HoDs are granted these. */
   department: string;
   programme: string;
+  /** Every programme the board's courses belong to, sorted — for the board's forms. */
+  programmes: string[];
   courses: Course[];
 }
 
@@ -193,6 +195,7 @@ export function parseCatalog(sheet1: SheetRows, qpsbColumn = 'QPSB'): Catalog {
       ...degreeFor(code),
       department: code,
       programme: programmeLabel([...b.programmes].sort((x, y) => x.localeCompare(y))) || code,
+      programmes: [...b.programmes].sort((x, y) => x.localeCompare(y)),
       courses: mergeCommonCourses([...b.courses.values()]),
     }))
     .sort((a, b) => a.department.localeCompare(b.department));

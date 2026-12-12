@@ -56,6 +56,8 @@ export interface BuildDrive extends CopyDrive {
   rename(id: string, name: string): Promise<void>;
   /** A new, empty Google Doc. */
   createDoc(name: string, parentId: string): Promise<void>;
+  /** A copy made as a Google Doc (a Word file is converted); returns its id. */
+  copyAsDoc(fileId: string, name: string, parentId: string): Promise<string>;
 }
 
 /** A refused Drive call, with Google's status — 429 and 5xx are worth retrying. */
@@ -114,6 +116,13 @@ export function officeDrive(token: string): BuildDrive {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name }),
       });
+    },
+    async copyAsDoc(fileId, name, parentId) {
+      const made = await call<{ id: string }>(
+        `${DRIVE_API}/${fileId}/copy?supportsAllDrives=true&fields=id`,
+        json({ name, mimeType: 'application/vnd.google-apps.document', parents: [parentId] }),
+      );
+      return made.id;
     },
     async createDoc(name, parentId) {
       await call(

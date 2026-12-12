@@ -69,6 +69,8 @@ export interface BoardRepo {
   listBoards(user: SessionUser): Promise<BoardSummary[]>;
   countByStatus(user: SessionUser): Promise<DashboardCounts>;
   getBoard(boardId: string): Promise<BoardDetail | null>;
+  /** Every board in full — for admin jobs that need more than the summary (board folders). */
+  listBoardDetails(): Promise<BoardDetail[]>;
 
   /**
    * What a HoD may nominate: the department's Faculty rows minus exclusions,

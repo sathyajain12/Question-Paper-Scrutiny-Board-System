@@ -3,8 +3,10 @@
  * created, copied, renamed or trashed.
  */
 import { describe, expect, it } from 'vitest';
-import { buildAll, buildStep, newBuildState, scheduledBoards, templateKind, type BuildJob } from './board-folders';
-import { DriveCallError, type BuildDrive, type DriveItem } from './final-copy';
+import { buildAll, buildStep, newBuildState, scheduledBoards, templateKind, type BuildApi, type BuildJob } from './board-folders';
+import { DriveCallError, type DriveItem } from './final-copy';
+import { DocsCallError, type FormFields } from './board-forms';
+import { fakeDocs, form124, form126, type FakeBlock } from './fake-docs';
 
 const FOLDER = 'application/vnd.google-apps.folder';
 const DOC = 'application/vnd.google-apps.document';
@@ -18,11 +20,22 @@ interface Item {
   trashed?: boolean;
 }
 
-function fakeDrive(seed: Item[]) {
+function fakeDrive(seed: Item[], docSeed: Record<string, FakeBlock[]> = { t124: form124(), t126: form126() }) {
   const items = new Map(seed.map((s) => [s.id, { ...s, trashed: false }]));
   let next = 1;
   const log: string[] = [];
-  const drive: BuildDrive & { tree(id: string, depth?: number): string[] } = {
+  const docs = fakeDocs(docSeed);
+  const drive: BuildApi & { tree(id: string, depth?: number): string[] } = {
+    getDoc: (id) => docs.getDoc(id),
+    updateDoc: (id, requests) => docs.updateDoc(id, requests),
+    async copyAsDoc(fileId, name, parent) {
+      if (!items.has(fileId)) throw new Error('missing source');
+      const id = `new-${next++}`;
+      items.set(id, { id, name, parent, doc: true, trashed: false });
+      docs.docs.set(id, structuredClone(docs.docs.get(fileId)!));
+      log.push(`convert ${name}`);
+      return id;
+    },
     async list(folderId) {
       if (!items.has(folderId) && !['root', 'tpl'].includes(folderId)) throw new Error(`no folder ${folderId}`);
       return [...items.values()]
@@ -64,12 +77,12 @@ function fakeDrive(seed: Item[]) {
         ]);
     },
   };
-  return { drive, items, log };
+  return { drive, items, log, docs };
 }
 
 const TEMPLATES: Item[] = [
-  { id: 't124', name: '8) QP Scrutiny Report (Form No. 124)', parent: 'tpl' },
-  { id: 't126', name: '9) Scrutiny Board Covering Letter (Form No. 126)', parent: 'tpl' },
+  { id: 't124', name: '8) QP Scrutiny Report (Form No. 124).docx', parent: 'tpl' },
+  { id: 't126', name: '9) Scrutiny Board Covering Letter (Form No. 126).docx', parent: 'tpl' },
   { id: 'tbp', name: '6) Blueprint Steps to be followed by Chairperson', parent: 'tpl' },
   { id: 'tcr', name: '7) Change Required', parent: 'tpl' },
   { id: 'tg', name: '5) QPSB-Instructions and Guidelines for Reference', parent: 'tpl', folder: true },
@@ -93,9 +106,22 @@ const FULL_LAYOUT = [
   '  Instructions.pdf',
   '6) Blueprint Steps to be followed by Chairperson',
   '7) Change Required',
-  '8) QP Scrutiny Report (Form No. 124)',
-  '9) Scrutiny Board Covering Letter (Form No. 126)',
+  '8) QP Scrutiny Report (Form No. 124).docx',
+  '9) Scrutiny Board Covering Letter (Form No. 126).docx',
 ];
+
+const FORM: FormFields = {
+  programme: 'B.A. (Hons) Economics',
+  degreeShort: 'UG',
+  date: '21 December 2026',
+  examPeriod: 'December 2026',
+  chairperson: 'Dr. K. Ramesh Kumar',
+  members: ['Dr. A. Rao'],
+  courses: [{ code: 'UECO-101', title: 'Microeconomics' }],
+};
+const ECON = { department: 'DUG-QPSB-ECON', degreeShort: 'UG', form: FORM };
+const fileIn = (items: Map<string, Item>, parent: string, pattern: RegExp) =>
+  [...items.values()].find((i) => i.parent === parent && !i.trashed && pattern.test(i.name))!;
 
 /** The script's mistake: an empty "4)" and a "6)" holding the four subfolders. */
 function scriptBoard(filesIn6: boolean, filesIn4 = false): Item[] {
@@ -222,7 +248,7 @@ describe('buildAll', () => {
 
   it('records a board that fails and carries on with the others', async () => {
     const { drive, items } = fakeDrive(TEMPLATES);
-    const failing: BuildDrive = {
+    const failing: BuildApi = {
       ...drive,
       async createFolder(name, parent) {
         if (name === 'DUG-QPSB-BAD') throw new DriveCallError('Insufficient permissions', 403);
@@ -242,11 +268,81 @@ describe('buildAll', () => {
   });
 });
 
+describe('forms', () => {
+  it('makes Forms 124 and 126 as Google Docs and fills them in', async () => {
+    const { drive, items, docs, log } = fakeDrive(TEMPLATES);
+    const { state } = await buildAll(drive, [ECON], JOB);
+    const econ = folderOf(items, 'DUG-QPSB-ECON');
+    expect(log).toContain('convert 8) QP Scrutiny Report (Form No. 124)');
+    expect(log).toContain('convert 9) Scrutiny Board Covering Letter (Form No. 126)');
+    const f124 = fileIn(items, econ, /124/);
+    const f126 = fileIn(items, econ, /126/);
+    expect(f124).toMatchObject({ name: '8) QP Scrutiny Report (Form No. 124)', doc: true });
+    expect(docs.text(f124.id)).toContain('Dr. K. Ramesh Kumar (Chairperson)');
+    expect(docs.text(f124.id)).toContain('| 2. | Dr. A. Rao |');
+    expect(docs.text(f126.id)).toContain('| 1. | UECO-101 | Microeconomics |');
+    expect(state.boards['DUG-QPSB-ECON']).toMatchObject({ formsFilled: 2, warnings: [], problem: null });
+  });
+
+  it('fills what the Apps Script left in its own copy instead of making another', async () => {
+    const { drive, items, docs, log } = fakeDrive(
+      [
+        ...TEMPLATES,
+        { id: 'econ', name: 'DUG-QPSB-ECON', parent: 'root', folder: true },
+        { id: 'old124', name: '8) QP Scrutiny Report (Form No. 124).docx', parent: 'econ', doc: true },
+      ],
+      { t124: form124(), t126: form126(), old124: form124() },
+    );
+    await buildAll(drive, [ECON], JOB);
+    expect(log).not.toContain('convert 8) QP Scrutiny Report (Form No. 124)');
+    expect([...items.values()].filter((i) => i.parent === 'econ' && /124/.test(i.name))).toHaveLength(1);
+    expect(docs.text('old124')).toContain('| 2. | Dr. A. Rao |');
+  });
+
+  it('leaves a Word copy alone and says why', async () => {
+    const { drive } = fakeDrive([
+      ...TEMPLATES,
+      { id: 'econ', name: 'DUG-QPSB-ECON', parent: 'root', folder: true },
+      { id: 'w124', name: '8) QP Scrutiny Report (Form No. 124).docx', parent: 'econ' },
+    ]);
+    const { state } = await buildAll(drive, [ECON], JOB);
+    expect(state.boards['DUG-QPSB-ECON']!.warnings).toEqual([
+      '“8) QP Scrutiny Report (Form No. 124).docx” is a Word file, so it was not filled in. Delete it and run this again to get a filled-in copy.',
+    ]);
+    expect(state.boards['DUG-QPSB-ECON']!.formsFilled).toBe(1);
+  });
+
+  it('stops the whole run, keeping its place, when the Docs API is off', async () => {
+    const { drive } = fakeDrive(TEMPLATES);
+    const off: BuildApi = {
+      ...drive,
+      async getDoc() {
+        throw new DocsCallError('Google Docs API has not been used in project 123 before or it is disabled.', 403);
+      },
+    };
+    let state = newBuildState([ECON]);
+    let error: unknown = null;
+    for (let i = 0; i < 50 && !error; i++) {
+      try {
+        state = (await buildStep(off, state, JOB)).state;
+      } catch (e) {
+        error = e;
+      }
+    }
+    expect(String(error)).toMatch(/Google Docs API is not turned on/);
+    // Once it is on, the work carries on from where it stopped and finishes.
+    let done = false;
+    for (let i = 0; i < 50 && !done; i++) ({ state, done } = await buildStep(drive, state, JOB));
+    expect(done).toBe(true);
+    expect(state.boards['DUG-QPSB-ECON']).toMatchObject({ formsFilled: 2, problem: null });
+  });
+});
+
 describe('buildStep', () => {
   it('asks to wait and retries when Google says slow down', async () => {
     const { drive } = fakeDrive(TEMPLATES);
     let refused = 0;
-    const slow: BuildDrive = {
+    const slow: BuildApi = {
       ...drive,
       async createFolder(name, parent) {
         if (refused++ === 0) throw new DriveCallError('Rate Limit Exceeded', 429);
@@ -267,7 +363,7 @@ describe('buildStep', () => {
 
   it('stops the run when the board folder cannot be read', async () => {
     const { drive } = fakeDrive(TEMPLATES);
-    const shut: BuildDrive = {
+    const shut: BuildApi = {
       ...drive,
       async list() {
         throw new DriveCallError('File not found: root', 404);

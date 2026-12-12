@@ -261,6 +261,10 @@ function buildMockRepo(): BoardRepo {
       return boards.find((b) => b.boardId === boardId) ?? null;
     },
 
+    async listBoardDetails() {
+      return boards.map((b) => structuredClone(b));
+    },
+
     async listFaculty(department) {
       return effectiveFacultyFor(department);
     },

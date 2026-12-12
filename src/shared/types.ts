@@ -202,6 +202,11 @@ export interface BoardSummary {
 }
 
 export interface BoardDetail extends BoardSummary {
+  /**
+   * Every programme the board's courses belong to — `programme` is only a
+   * short label. Absent on a catalogue cached before it existed.
+   */
+  programmes?: string[];
   chairperson: FacultyMember | null;
   courses: Course[];
   actionBy: string | null;
@@ -523,6 +528,10 @@ export interface BoardFolderResult {
   added: number;
   /** What was put right, e.g. a duplicate Final Submission folder. */
   repaired: string[];
+  /** Forms 124 / 126 filled in (or checked: nothing was left to fill). */
+  formsFilled: number;
+  /** Worth knowing but not a failure, e.g. a form left as a Word file. */
+  warnings: string[];
   /** Why the board could not be completed; null when it was. */
   problem: string | null;
   /** All of its work is done (or it stopped on a problem). */
