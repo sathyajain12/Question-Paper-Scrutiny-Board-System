@@ -17,16 +17,18 @@
  *             one <course_code> / <course_title> row per course — rows left
  *             over are removed, rows short are added.
  *
- * The date is the board's first scheduled day; the exam period is the
- * session's.
+ * The programme comes from the workbook's HoD_Mapping tab, column
+ * "Programe_name" (hodProgrammes) — not from Sheet1. The date is the board's
+ * first scheduled day; the exam period is the session's.
  */
 import type { BoardDetail } from '@shared/types';
 import { withoutChairperson } from '../notifications/board-notifications';
+import { normaliseKey, type SheetRows } from '../google/sheets-client';
 
 // ── What goes into the forms ─────────────────────────────────────────
 
 export interface FormFields {
-  /** Every programme, " / " between them. */
+  /** From HoD_Mapping's "Programe_name". Blank: <Programme_name> is left as is, and said. */
   programme: string;
   degreeShort: string;
   /** "21 December 2026" — the board's first scheduled day. Blank: left as is. */
@@ -46,12 +48,46 @@ export function longDate(iso: string | null | undefined): string {
   return `${Number(m[3])} ${MONTHS[Number(m[2]) - 1]} ${m[1]}`;
 }
 
-export function formFields(board: BoardDetail, examPeriod: string): FormFields {
+/** The workbook tab the forms' programme names come from. */
+export const HOD_MAPPING_TAB = 'HoD_Mapping';
+
+/** Headings accepted for the programme column — "Programe_name" as the tab spells it. */
+const PROGRAMME_HEADINGS = ['programename', 'programmename', 'programname'];
+
+/**
+ * Board (QPSB code) → programme name, from the HoD_Mapping tab. Columns are
+ * found by heading: the programme column is "Programe_name" (or spelt
+ * "Programme_name"), the board column the one whose heading mentions QPSB.
+ * A board listed more than once keeps its first programme.
+ */
+export function hodProgrammes(rows: SheetRows): Map<string, string> {
+  const out = new Map<string, string>();
+  const header = (rows[0] ?? []).map((h) => normaliseKey(String(h ?? '')));
+  const programmeCol = header.findIndex((h) => PROGRAMME_HEADINGS.includes(h));
+  const boardCol = header.findIndex((h) => h.includes('qpsb'));
+  if (programmeCol < 0 || boardCol < 0) return out;
+  for (const row of rows.slice(1)) {
+    const board = String(row[boardCol] ?? '').trim();
+    const programme = String(row[programmeCol] ?? '').trim();
+    if (board && programme && !out.has(board)) out.set(board, programme);
+  }
+  return out;
+}
+
+/** Why the tab gave nothing, for the admin — or null when it has both columns. */
+export function hodMappingProblem(rows: SheetRows): string | null {
+  const header = (rows[0] ?? []).map((h) => normaliseKey(String(h ?? '')));
+  if (header.length === 0) return `The workbook's ${HOD_MAPPING_TAB} tab is empty.`;
+  if (!header.some((h) => PROGRAMME_HEADINGS.includes(h))) return `The ${HOD_MAPPING_TAB} tab has no "Programe_name" column.`;
+  if (!header.some((h) => h.includes('qpsb'))) return `The ${HOD_MAPPING_TAB} tab has no QPSB column naming each board.`;
+  return null;
+}
+
+export function formFields(board: BoardDetail, examPeriod: string, programme: string | undefined): FormFields {
   const chair = board.chairperson;
   const first = board.availableDates.filter((d) => d.isSelected).map((d) => d.date).sort()[0];
-  const programmes = board.programmes?.length ? board.programmes : [board.programme];
   return {
-    programme: programmes.join(' / '),
+    programme: programme?.trim() ?? '',
     degreeShort: board.degreeShort,
     date: longDate(first),
     examPeriod,
@@ -370,10 +406,13 @@ export async function fillForm(api: DocsApi, docId: string, kind: 'report' | 'co
 
   await api.updateDoc(docId, simpleReplacements(kind, f));
   const doc = await api.getDoc(docId);
+  const docText = paragraphs(doc.body.content).map((p) => paragraphSpan(p).text).join('');
+  if (!f.programme && /<Programme_name>/i.test(docText)) {
+    warnings.push(`No programme for this board in the ${HOD_MAPPING_TAB} tab's "Programe_name" column, so ${kind === 'report' ? 'Form 124' : 'Form 126'} still shows <Programme_name> — add it there and run this again.`);
+  }
 
   if (kind === 'report') {
-    const text = paragraphs(doc.body.content).map((p) => paragraphSpan(p).text).join('');
-    if (!f.chairperson && /<chairperson>/i.test(text)) {
+    if (!f.chairperson && /<chairperson>/i.test(docText)) {
       warnings.push('The board has no chairperson set, so Form 124 still shows <chairperson>.');
     }
     if (f.members.length > MEMBER_ROWS) {

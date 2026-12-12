@@ -14,7 +14,9 @@ import { requireRole } from '../middleware/auth';
 import { getRepo, usingFixtures } from '../repositories';
 import { officeDriveToken } from '../notifications/gmail';
 import { scheduledBoards } from '../folder-access/board-folders';
-import { formFields } from '../folder-access/board-forms';
+import { HOD_MAPPING_TAB, formFields, hodMappingProblem, hodProgrammes } from '../folder-access/board-forms';
+import { getAccessToken } from '../google/sa-token';
+import { batchGet } from '../google/sheets-client';
 
 const boardFolders = new Hono<Env>();
 boardFolders.use('*', requireRole('admin'));
@@ -58,11 +60,31 @@ boardFolders.post('/', async (c) => {
 
   const user = c.get('user');
   const all = await (await getRepo(c.env)).listBoardDetails();
+
+  // The forms' programme names: the workbook's HoD_Mapping tab. If it cannot
+  // be read the folders are still made; the forms keep <Programme_name> and
+  // the run says why.
+  const notes: string[] = [];
+  let programmes = new Map<string, string>();
+  try {
+    const token = await getAccessToken(c.env.CACHE, {
+      clientEmail: c.env.GOOGLE_SA_EMAIL,
+      privateKey: c.env.GOOGLE_SA_PRIVATE_KEY,
+    });
+    const rows = (await batchGet(c.env.SPREADSHEET_ID, token, [HOD_MAPPING_TAB]))[HOD_MAPPING_TAB] ?? [];
+    const problem = hodMappingProblem(rows);
+    if (problem) notes.push(`${problem} The forms' programme was left as <Programme_name>.`);
+    programmes = hodProgrammes(rows);
+  } catch (error) {
+    console.error('[BoardFolders] HoD_Mapping not read:', error);
+    notes.push(`The workbook's ${HOD_MAPPING_TAB} tab could not be read, so the forms' programme was left as <Programme_name>.`);
+  }
+
   // Each board's forms are filled from its details as they stand now.
   const boards = scheduledBoards(all).map((b) => ({
     department: b.department,
     degreeShort: b.degreeShort,
-    form: formFields(b, session.examPeriod),
+    form: formFields(b, session.examPeriod, programmes.get(b.department)),
   }));
   if (boards.length === 0) {
     return c.json({ error: 'No board is scheduled yet — folders are created once a HoD has chosen a date.' }, 400);
@@ -73,6 +95,7 @@ boardFolders.post('/', async (c) => {
     rootFolderId: session.driveRootFolderId,
     templateFolderId: session.templateFolderId ?? '',
     boards,
+    notes,
     startedBy: user.email,
   });
   if (!started) return c.json({ error: 'Board folders are already being created for this session.' }, 409);

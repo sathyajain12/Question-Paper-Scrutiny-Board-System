@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { BoardDetail } from '@shared/types';
-import { fillForm, formFields, longDate, type FormFields } from './board-forms';
+import { fillForm, formFields, hodMappingProblem, hodProgrammes, longDate, type FormFields } from './board-forms';
 import { fakeDocs, form124, form126, para } from './fake-docs';
 
 const FIELDS: FormFields = {
@@ -175,7 +175,6 @@ describe('Form 126', () => {
 describe('formFields', () => {
   const board = {
     programme: 'B.Com. (Hons) · B.Com. (Hons) - Finance',
-    programmes: ['B.Com. (Hons)', 'B.Com. (Hons) - Finance'],
     degreeShort: 'UG',
     availableDates: [
       { date: '2026-12-22', isSelected: true },
@@ -190,9 +189,9 @@ describe('formFields', () => {
     courses: [{ courseCode: 'UCOM-102', commonCodes: ['UECO-102'], courseTitle: 'Business Economics', semester: 'I', driveFolderId: '' }],
   } as unknown as BoardDetail;
 
-  it('takes the first chosen date, every programme and the members without the chairperson', () => {
-    expect(formFields(board, 'December 2026')).toEqual({
-      programme: 'B.Com. (Hons) / B.Com. (Hons) - Finance',
+  it('takes the HoD_Mapping programme, the first chosen date and the members without the chairperson', () => {
+    expect(formFields(board, 'December 2026', ' Bachelor of Commerce (Honours) ')).toEqual({
+      programme: 'Bachelor of Commerce (Honours)',
       degreeShort: 'UG',
       date: '21 December 2026',
       examPeriod: 'December 2026',
@@ -202,12 +201,52 @@ describe('formFields', () => {
     });
   });
 
-  it('falls back to the short programme label on an older cached catalogue', () => {
-    expect(formFields({ ...board, programmes: undefined }, '').programme).toBe('B.Com. (Hons) · B.Com. (Hons) - Finance');
+  it('never falls back to Sheet1’s programme when HoD_Mapping has none', () => {
+    expect(formFields(board, '', undefined).programme).toBe('');
   });
 
   it('writes dates as the forms always have', () => {
     expect(longDate('2026-12-01')).toBe('1 December 2026');
     expect(longDate(null)).toBe('');
+  });
+});
+
+describe('hodProgrammes', () => {
+  it('reads "Programe_name" against each board’s QPSB code, by heading', () => {
+    const rows = [
+      ['Email', 'Name', 'QPSB', 'Programe_name '],
+      ['hod.com@sssihl.edu.in', 'Dr. A', 'DUG-QPSB-COMM', 'Bachelor of Commerce (Honours)'],
+      ['other@sssihl.edu.in', 'Dr. B', 'DUG-QPSB-COMM', 'Something else'],
+      ['hod.eco@sssihl.edu.in', 'Dr. C', ' DUG-QPSB-ECON ', ' B.A. (Hons) Economics '],
+      ['hod.x@sssihl.edu.in', 'Dr. D', 'DPG-QPSB-X', ''],
+    ];
+    expect([...hodProgrammes(rows)]).toEqual([
+      ['DUG-QPSB-COMM', 'Bachelor of Commerce (Honours)'],
+      ['DUG-QPSB-ECON', 'B.A. (Hons) Economics'],
+    ]);
+    expect(hodMappingProblem(rows)).toBeNull();
+  });
+
+  it('accepts the column spelt "Programme Name" and the board column under another QPSB heading', () => {
+    const rows = [['QPSB Name', 'Programme Name'], ['DUG-QPSB-COMM', 'B.Com.']];
+    expect(hodProgrammes(rows).get('DUG-QPSB-COMM')).toBe('B.Com.');
+  });
+
+  it('says what is wrong with the tab', () => {
+    expect(hodMappingProblem([])).toMatch(/empty/);
+    expect(hodMappingProblem([['QPSB', 'Programme']])).toMatch(/no "Programe_name" column/);
+    expect(hodMappingProblem([['Board', 'Programe_name']])).toMatch(/no QPSB column/);
+    expect(hodProgrammes([['Board', 'Programe_name'], ['X', 'Y']]).size).toBe(0);
+  });
+});
+
+describe('a board with no programme in HoD_Mapping', () => {
+  it('leaves <Programme_name> and says where to add it', async () => {
+    const docs = fakeDocs({ a: form124(), b: form126() });
+    const r124 = await fillForm(docs, 'a', 'report', { ...FIELDS, programme: '' });
+    const r126 = await fillForm(docs, 'b', 'covering', { ...FIELDS, programme: '' });
+    expect(docs.text('a')).toContain('QPSB - <Programme_name>');
+    expect(r124.warnings[0]).toMatch(/^No programme for this board in the HoD_Mapping tab’s|^No programme for this board in the HoD_Mapping tab's/);
+    expect(r126.warnings[0]).toMatch(/Form 126 still shows <Programme_name>/);
   });
 });

@@ -32,6 +32,8 @@ export interface BoardFolderJobInput {
   rootFolderId: string;
   templateFolderId: string;
   boards: BuildBoard[];
+  /** Said before the run starts, e.g. that HoD_Mapping could not be read. */
+  notes?: string[];
   startedBy: string;
 }
 
@@ -63,7 +65,7 @@ export class BoardFolderJob extends DurableObject<Env['Bindings']> {
     const saved: Saved = {
       // The form details live in the state; kept once, not twice.
       input: { ...input, boards: input.boards.map(({ department, degreeShort }) => ({ department, degreeShort })) },
-      state: newBuildState(input.boards),
+      state: { ...newBuildState(input.boards), notes: [...(input.notes ?? [])] },
       status: 'running',
       startedAt: now,
       finishedAt: null,

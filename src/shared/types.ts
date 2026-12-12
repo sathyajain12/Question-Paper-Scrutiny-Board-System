@@ -202,11 +202,6 @@ export interface BoardSummary {
 }
 
 export interface BoardDetail extends BoardSummary {
-  /**
-   * Every programme the board's courses belong to — `programme` is only a
-   * short label. Absent on a catalogue cached before it existed.
-   */
-  programmes?: string[];
   chairperson: FacultyMember | null;
   courses: Course[];
   actionBy: string | null;
